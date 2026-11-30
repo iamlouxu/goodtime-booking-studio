@@ -453,10 +453,11 @@ function Calendar({
       <div className="calendar-grid">
         {days(month).map((d, i) => {
           if (!d) return <div className="day blank" key={'blank' + i} />;
-          const list = slots.filter((s) => s.date === d);
-          const open = list.filter(
+          const allForDay = slots.filter((s) => s.date === d);
+          const open = allForDay.filter(
             (s) => s.status === 'open' && s.date + 'T' + s.time > now,
           );
+          const list = customer ? open : allForDay;
           return (
             <button
               type="button"
@@ -978,7 +979,11 @@ export default function Studio({
   if (!signedIn && !customer) return <Welcome />;
 
   const now = twNow();
-  const selectedSlots = slots.filter((s) => s.date === selected);
+  const selectedSlots = slots.filter(
+    (s) =>
+      s.date === selected &&
+      (!customer || (s.status === 'open' && s.date + 'T' + s.time > now)),
+  );
   const futureOpen = slots.filter(
     (s) => s.status === 'open' && s.date + 'T' + s.time > now,
   );
@@ -1239,20 +1244,6 @@ export default function Studio({
               onSelect={setSelected}
               customer
             />
-            <div className="legend">
-              <span>
-                <i className="open" />
-                可預約
-              </span>
-              <span>
-                <i className="pending" />
-                待確認
-              </span>
-              <span>
-                <i className="booked" />
-                已預約
-              </span>
-            </div>
           </section>
           <aside className="card booking-times">
             <span className="step">02</span>
@@ -1385,7 +1376,7 @@ export default function Studio({
                   </div>
                 )}
                 <label>
-                  姓名
+                  姓名 <span>（必填）</span>
                   <input
                     name="name"
                     required
@@ -1395,7 +1386,7 @@ export default function Studio({
                   />
                 </label>
                 <label>
-                  聯絡電話
+                  聯絡電話 <span>（必填）</span>
                   <input
                     name="phone"
                     required
@@ -1407,7 +1398,7 @@ export default function Studio({
                   />
                 </label>
                 <label>
-                  備註 <span>選填</span>
+                  備註 <span>（選填）</span>
                   <textarea
                     name="note"
                     maxLength={500}

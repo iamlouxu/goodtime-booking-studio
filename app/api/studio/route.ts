@@ -87,9 +87,10 @@ export async function GET(req: Request) {
     }
 
     const columns = owner ? "*" : "id, shop_id, date, time, status";
+    const statusFilter = owner ? "status != 'blocked'" : "status = 'open'";
     const rows = await db()
       .prepare(
-        `SELECT ${columns} FROM slots WHERE shop_id = ? AND date LIKE ? AND status != 'blocked' ORDER BY date, time`,
+        `SELECT ${columns} FROM slots WHERE shop_id = ? AND date LIKE ? AND ${statusFilter} ORDER BY date, time`,
       )
       .bind(shop.id, month + "-%")
       .all();
