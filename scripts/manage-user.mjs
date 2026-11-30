@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { webcrypto } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 const PBKDF2_ITERATIONS = 100_000;
+const DB_NAME = "goodtime-db";
 
 function bytesToHex(bytes) {
   return Array.from(bytes)
@@ -56,30 +57,56 @@ function sqlEscape(str) {
   return str.replace(/'/g, "''");
 }
 
-function runSqlite(dbPath, sql) {
+function runLocalSqlite(dbPath, sql) {
   return execFileSync("sqlite3", [dbPath, sql], { encoding: "utf8" }).trim();
 }
 
+function runRemoteD1(sql) {
+  const wranglerBin = resolve(
+    process.cwd(),
+    "node_modules/wrangler/bin/wrangler.js",
+  );
+  const configPath = resolve(process.cwd(), "dist/server/wrangler.json");
+  const args = [wranglerBin, "d1", "execute", DB_NAME, "--remote", "--command", sql];
+  if (existsSync(configPath)) {
+    args.push("--config", configPath);
+  }
+  return execFileSync("node", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
 async function main() {
-  const [, , cmd, arg1, arg2] = process.argv;
-  const dbPath = findLocalD1SqlitePath();
+  const rawArgs = process.argv.slice(2);
+  const isRemote = rawArgs.includes("--remote");
+  const args = rawArgs.filter((a) => a !== "--remote");
+  const [cmd, arg1, arg2] = args;
 
   if (cmd === "list") {
-    const out = runSqlite(
-      dbPath,
-      "SELECT id, email, datetime(created_at/1000, 'unixepoch', '+8 hours') FROM users ORDER BY created_at;",
-    );
-    console.log(out || "(目前尚無管理員帳號)");
+    const sql =
+      "SELECT id, email, datetime(created_at/1000, 'unixepoch', '+8 hours') AS created_tw FROM users ORDER BY created_at;";
+    if (isRemote) {
+      console.log(runRemoteD1(sql));
+    } else {
+      const dbPath = findLocalD1SqlitePath();
+      const out = runLocalSqlite(dbPath, sql);
+      console.log(out || "(目前本機尚無管理員帳號)");
+    }
     return;
   }
 
   if (cmd === "delete" && arg1) {
     const email = arg1.trim().toLowerCase();
-    runSqlite(
-      dbPath,
-      `PRAGMA foreign_keys = ON; DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = '${sqlEscape(email)}'); DELETE FROM users WHERE lower(email) = '${sqlEscape(email)}';`,
-    );
-    console.log(`已刪除帳號（及其所有有效登入 Session）：${email}`);
+    const sql = `DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = '${sqlEscape(email)}'); DELETE FROM users WHERE lower(email) = '${sqlEscape(email)}';`;
+    if (isRemote) {
+      runRemoteD1(sql);
+      console.log(`[雲端 Remote] 已刪除帳號（及其所有有效登入 Session）：${email}`);
+    } else {
+      const dbPath = findLocalD1SqlitePath();
+      runLocalSqlite(dbPath, `PRAGMA foreign_keys = ON; ${sql}`);
+      console.log(`[本機 Local] 已刪除帳號（及其所有有效登入 Session）：${email}`);
+    }
     return;
   }
 
@@ -90,35 +117,48 @@ async function main() {
     const now = Date.now();
     const id = webcrypto.randomUUID();
 
-    const existingId = runSqlite(
+    if (isRemote) {
+      const upsertSql = `INSERT INTO users (id, email, password_hash, created_at) VALUES ('${sqlEscape(id)}', '${sqlEscape(email)}', '${sqlEscape(hash)}', ${now}) ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash;`;
+      runRemoteD1(upsertSql);
+      console.log(`[雲端 Remote] 已建立或更新管理員帳號：${email}`);
+      return;
+    }
+
+    const dbPath = findLocalD1SqlitePath();
+    const existingId = runLocalSqlite(
       dbPath,
       `SELECT id FROM users WHERE lower(email) = '${sqlEscape(email)}' LIMIT 1;`,
     );
 
     if (existingId) {
-      runSqlite(
+      runLocalSqlite(
         dbPath,
         `UPDATE users SET password_hash = '${sqlEscape(hash)}' WHERE id = '${sqlEscape(existingId)}';`,
       );
-      console.log(`已更新帳號密碼：${email} (id: ${existingId})`);
+      console.log(`[本機 Local] 已更新帳號密碼：${email} (id: ${existingId})`);
     } else {
-      runSqlite(
+      runLocalSqlite(
         dbPath,
         `INSERT INTO users (id, email, password_hash, created_at) VALUES ('${sqlEscape(id)}', '${sqlEscape(email)}', '${sqlEscape(hash)}', ${now});`,
       );
-      console.log(`已建立管理員帳號：${email} (id: ${id})`);
+      console.log(`[本機 Local] 已建立管理員帳號：${email} (id: ${id})`);
     }
     return;
   }
 
   console.log(`用法：
-  node scripts/manage-user.mjs list                          # 列出所有管理員帳號
-  node scripts/manage-user.mjs create <email> <password>     # 新增或更新管理員帳號密碼
-  node scripts/manage-user.mjs delete <email>                # 刪除帳號並立即踢除所有登入 Session`);
+  # 本機資料庫（Local）：
+  node scripts/manage-user.mjs list
+  node scripts/manage-user.mjs create <email> <password>
+  node scripts/manage-user.mjs delete <email>
+
+  # 雲端正式資料庫（Cloudflare D1 Remote，於指令最後加上 --remote）：
+  node scripts/manage-user.mjs list --remote
+  node scripts/manage-user.mjs create <email> <password> --remote
+  node scripts/manage-user.mjs delete <email> --remote`);
 }
 
 main().catch((e) => {
-  console.error(e.message || e);
+  console.error(e.stderr || e.message || e);
   process.exit(1);
 });
-
