@@ -930,17 +930,8 @@ export default function Studio({
     const initId = setTimeout(() => {
       void refresh();
     }, 0);
-    const id = setInterval(() => {
-      void refresh();
-    }, 5000);
-    const focus = () => {
-      void refresh();
-    };
-    window.addEventListener('focus', focus);
     return () => {
       clearTimeout(initId);
-      clearInterval(id);
-      window.removeEventListener('focus', focus);
     };
   }, [refresh, month]);
 
@@ -1306,9 +1297,6 @@ export default function Studio({
                 送出後會先保留時段，待店家確認後才正式成立。店家將透過你留下的電話聯繫。
               </p>
             </div>
-            <small className="sync">
-              <span className="green-dot" /> {lastSync} 更新 · 每 5 秒同步
-            </small>
           </aside>
         </main>
         <footer />
