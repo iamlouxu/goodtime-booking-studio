@@ -37,6 +37,18 @@ const validDate = (d: string) =>
 const validHex = (c: unknown): c is string =>
   typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c.trim());
 
+function timeToMinutes(t: string): number {
+  const [hh, mm] = t.split(":").map(Number);
+  return hh * 60 + mm;
+}
+
+function minutesToTime(mins: number): string {
+  const clamped = Math.min(mins, 23 * 60 + 59);
+  const hh = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const mm = String(clamped % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
 export async function GET(req: Request) {
   try {
     await ensureThemeColumn();
@@ -77,7 +89,7 @@ export async function GET(req: Request) {
     const columns = owner ? "*" : "id, shop_id, date, time, status";
     const rows = await db()
       .prepare(
-        `SELECT ${columns} FROM slots WHERE shop_id = ? AND date LIKE ? ORDER BY date, time`,
+        `SELECT ${columns} FROM slots WHERE shop_id = ? AND date LIKE ? AND status != 'blocked' ORDER BY date, time`,
       )
       .bind(shop.id, month + "-%")
       .all();
@@ -125,6 +137,7 @@ export async function POST(req: Request) {
       const name = String(b.name || "").trim();
       const phone = String(b.phone || "").trim();
       const note = String(b.note || "").trim();
+      const serviceId = b.serviceId ? String(b.serviceId).trim() : "";
 
       if (!name || name.length > 40) {
         return fail("請填寫您的名字或稱呼（限 40 字內）");
@@ -136,19 +149,49 @@ export async function POST(req: Request) {
         return fail("備註限 500 字內");
       }
 
+      const shopId = String(b.shopId || "");
+      const slotId = String(b.slotId || "");
+
+      let durationMinutes = 0;
+      if (serviceId) {
+        const svc = await db()
+          .prepare(
+            "SELECT id, duration_minutes FROM services WHERE id = ? AND shop_id = ?",
+          )
+          .bind(serviceId, shopId)
+          .first<{ id: string; duration_minutes: number }>();
+        if (!svc) {
+          return fail("所選的預約項目不存在，請重新整理頁面");
+        }
+        durationMinutes = svc.duration_minutes;
+      }
+
+      const targetSlot = await db()
+        .prepare(
+          "SELECT id, date, time FROM slots WHERE id = ? AND shop_id = ? AND status = 'open'",
+        )
+        .bind(slotId, shopId)
+        .first<{ id: string; date: string; time: string }>();
+
+      if (!targetSlot) {
+        return fail("這個時段剛被預約、已關閉或已過期，請選其他時間", 409);
+      }
+
       const booking = crypto.randomUUID();
+      const nowTs = Date.now();
       const r = await db()
         .prepare(
-          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
+          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
         )
         .bind(
           name,
           phone || null,
           note || null,
           booking,
-          Date.now(),
-          String(b.slotId),
-          String(b.shopId),
+          serviceId || null,
+          nowTs,
+          slotId,
+          shopId,
           nowLocal(),
         )
         .run();
@@ -156,6 +199,18 @@ export async function POST(req: Request) {
       if (!r.meta.changes) {
         return fail("這個時段剛被預約、已關閉或已過期，請選其他時間", 409);
       }
+
+      if (durationMinutes > 0) {
+        const startMins = timeToMinutes(targetSlot.time);
+        const endTime = minutesToTime(startMins + durationMinutes);
+        await db()
+          .prepare(
+            "UPDATE slots SET status = 'blocked', blocked_by_slot_id = ?, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND time > ? AND time < ?",
+          )
+          .bind(slotId, nowTs, shopId, targetSlot.date, targetSlot.time, endTime)
+          .run();
+      }
+
       return Response.json({ ok: true, bookingId: booking });
     }
 
@@ -332,19 +387,31 @@ export async function POST(req: Request) {
     const [next, from] = map[b.action];
     const clear =
       next === "open"
-        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL"
+        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL"
         : "";
 
+    const nowTs = Date.now();
+    const slotId = String(b.slotId);
     const r = await db()
       .prepare(
         `UPDATE slots SET status = ?, updated = ?${clear} WHERE id = ? AND shop_id = ? AND status = ?`,
       )
-      .bind(next, Date.now(), String(b.slotId), shop.id, from[0])
+      .bind(next, nowTs, slotId, shop.id, from[0])
       .run();
 
     if (!r.meta.changes) {
       return fail("時段狀態已更新，請重新整理", 409);
     }
+
+    if (next === "open") {
+      await db()
+        .prepare(
+          "UPDATE slots SET status = 'open', blocked_by_slot_id = NULL, updated = ? WHERE shop_id = ? AND status = 'blocked' AND blocked_by_slot_id = ?",
+        )
+        .bind(nowTs, shop.id, slotId)
+        .run();
+    }
+
     return Response.json({ ok: true });
   } catch (e) {
     console.error(e);

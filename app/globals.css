@@ -2702,6 +2702,44 @@ button.stat-card:hover {
   margin: 20px 0 5px;
 }
 
+.booking-field {
+  margin: 20px 0 10px;
+}
+
+.booking-field-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+.service-select {
+  width: 100%;
+}
+
+.service-select .duration-select-trigger {
+  background: var(--cream);
+}
+
+.customer-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.slot-service-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .success {
   display: flex;
   flex-direction: column;

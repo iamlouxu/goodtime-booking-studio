@@ -43,6 +43,7 @@ type Slot = {
   phone?: string;
   note?: string;
   booking_id?: string;
+  service_id?: string | null;
 };
 
 type Shop = {
@@ -631,6 +632,86 @@ function DurationSelect({
   );
 }
 
+function ServiceSelect({
+  services,
+  value,
+  onChange,
+}: {
+  services: ServiceItem[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const selectedService =
+    services.find((s) => s.id === value) || services[0] || null;
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className={`duration-select service-select ${open ? 'is-open' : ''}`}
+      ref={wrapRef}
+    >
+      <button
+        type="button"
+        className="duration-select-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>
+          {selectedService
+            ? `${selectedService.name}（${selectedService.duration_minutes} 分鐘）`
+            : '請選擇預約項目'}
+        </span>
+        <ChevronDown size={15} className="duration-select-arrow" />
+      </button>
+      {open && (
+        <div className="duration-select-menu" role="listbox">
+          {services.map((svc) => {
+            const active = svc.id === (selectedService?.id || value);
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={active}
+                key={svc.id}
+                className={`duration-select-option ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChange(svc.id);
+                  setOpen(false);
+                }}
+              >
+                <span>
+                  {svc.name}（{svc.duration_minutes} 分鐘）
+                </span>
+                {active && <Check size={14} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ServicesSettingsCard({
   services,
   busy,
@@ -767,6 +848,7 @@ export default function Studio({
   const [timeInput, setTimeInput] = useState('10:00, 14:00, 16:00');
   const [newName, setNewName] = useState('我的美甲工作室');
   const [pick, setPick] = useState<Slot | null>(null);
+  const [selectedServiceId, setSelectedServiceId] = useState('');
   const [success, setSuccess] = useState<{ bookingId: string } | null>(null);
   const [lastSync, setLastSync] = useState('');
   const [requestFilter, setRequestFilter] = useState('pending');
@@ -1198,6 +1280,7 @@ export default function Studio({
                     key={s.id}
                     onClick={() => {
                       setPick(s);
+                      setSelectedServiceId(services[0]?.id || '');
                       setSuccess(null);
                     }}
                   >
@@ -1247,6 +1330,17 @@ export default function Studio({
                   {shop.name}
                   <br />
                   {pick.date} · {pick.time}
+                  {(() => {
+                    const svc = services.find(
+                      (s) => s.id === (selectedServiceId || services[0]?.id),
+                    );
+                    return svc ? (
+                      <>
+                        <br />
+                        {svc.name}（{svc.duration_minutes} 分鐘）
+                      </>
+                    ) : null;
+                  })()}
                 </p>
                 <span className="status pending">待店家確認</span>
                 <p>請保留此畫面。店家確認後會透過電話聯繫你。</p>
@@ -1275,6 +1369,7 @@ export default function Studio({
                         action: 'book',
                         shopId: shop.id,
                         slotId: pick.id,
+                        serviceId: selectedServiceId || services[0]?.id || '',
                         name: f.get('name'),
                         phone: f.get('phone'),
                         note: f.get('note'),
@@ -1291,6 +1386,16 @@ export default function Studio({
                   <CalendarDays size={20} />
                   {pick.date} <strong>{pick.time}</strong>
                 </div>
+                {services.length > 0 && (
+                  <div className="booking-field">
+                    <span className="booking-field-label">預約項目</span>
+                    <ServiceSelect
+                      services={services}
+                      value={selectedServiceId || services[0]?.id || ''}
+                      onChange={setSelectedServiceId}
+                    />
+                  </div>
+                )}
                 <label>
                   姓名
                   <input
@@ -1674,7 +1779,13 @@ export default function Studio({
                   <div className="slot-list">
                     {selectedSlots.length ? (
                       selectedSlots.map((s) => (
-                        <SlotRow key={s.id} slot={s} busy={busy} act={act} />
+                        <SlotRow
+                          key={s.id}
+                          slot={s}
+                          services={services}
+                          busy={busy}
+                          act={act}
+                        />
                       ))
                     ) : (
                       <div className="empty">
@@ -1803,7 +1914,12 @@ export default function Studio({
                     .map((s) => (
                       <div className="request-item" key={s.id}>
                         <span className="request-date">{s.date}</span>
-                        <SlotRow slot={s} busy={busy} act={act} />
+                        <SlotRow
+                          slot={s}
+                          services={services}
+                          busy={busy}
+                          act={act}
+                        />
                       </div>
                     ))}
                   {!slots.some(
@@ -2311,13 +2427,19 @@ function ThemeStudioCard({
 
 function SlotRow({
   slot: s,
+  services = [],
   busy,
   act,
 }: {
   slot: Slot;
+  services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
 }) {
+  const bookedService = s.service_id
+    ? services.find((svc) => svc.id === s.service_id)
+    : null;
+
   async function go(action: string) {
     if (
       action === 'cancel' &&
@@ -2347,7 +2469,14 @@ function SlotRow({
       <div className="slot-main-info">
         {s.customer ? (
           <>
-            <h3>{s.customer}</h3>
+            <div className="customer-name-row">
+              <h3>{s.customer}</h3>
+              {bookedService && (
+                <span className="slot-service-badge">
+                  {bookedService.name} · {bookedService.duration_minutes} 分鐘
+                </span>
+              )}
+            </div>
             <a className="phone" href={'tel:' + s.phone}>
               {s.phone}
             </a>
