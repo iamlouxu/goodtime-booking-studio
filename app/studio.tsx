@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import Link from 'next/link';
 import {
   CalendarDays,
   Clock3,
@@ -376,14 +375,14 @@ function changeMonth(m: string, d: number) {
 
 function Brand() {
   return (
-    <Link className="brand" href="/">
+    <a className="brand" href="/">
       <span className="brand-mark">
         <span />
       </span>
       <span>
         GOODTIME<small>BOOKING STUDIO</small>
       </span>
-    </Link>
+    </a>
   );
 }
 
@@ -520,9 +519,9 @@ function Welcome() {
                 <span className="btn primary large welcome-cta-static">
                   建立我的工作室 <ArrowRight size={18} />
                 </span>
-                <Link className="btn pink-btn large" href="/login">
+                <a className="btn pink-btn large" href="/login">
                   登入管理後台
-                </Link>
+                </a>
               </div>
               <div className="welcome-features">
                 <span>
