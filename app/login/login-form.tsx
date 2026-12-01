@@ -1,11 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 export default function LoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -31,8 +28,7 @@ export default function LoginForm() {
         setBusy(false);
         return;
       }
-      router.push("/");
-      router.refresh();
+      window.location.href = "/";
     } catch {
       setError("連線失敗，請稍後重試");
       setBusy(false);
@@ -43,14 +39,14 @@ export default function LoginForm() {
     <div className="login-page">
       <div className="login-split-card">
         <div className="login-card-left">
-          <Link className="brand" href="/">
+          <a className="brand" href="/">
             <span className="brand-mark">
               <span />
             </span>
             <span>
               GOODTIME<small>BOOKING STUDIO</small>
             </span>
-          </Link>
+          </a>
           <div className="login-brand-hero">
             <h1>
               把時間留給美好，
