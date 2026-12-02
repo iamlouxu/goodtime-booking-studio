@@ -31,6 +31,7 @@ import {
   ChevronDown,
   Palette,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 
 type Slot = {
@@ -50,6 +51,7 @@ type Shop = {
   name: string;
   description: string;
   theme?: string | null;
+  avatar?: string | null;
 };
 
 type ServiceItem = {
@@ -67,6 +69,36 @@ function formatDuration(minutes: number): string {
   if (h > 0 && m > 0) return `${h} 小時 ${m} 分鐘`;
   if (h > 0) return `${h} 小時`;
   return `${m} 分鐘`;
+}
+
+async function compressAvatarImage(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('請選擇圖片檔案');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('圖片讀取失敗'));
+      el.src = url;
+    });
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('瀏覽器不支援圖片處理');
+    const minSide = Math.min(img.width, img.height);
+    const sx = (img.width - minSide) / 2;
+    const sy = (img.height - minSide) / 2;
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    const webp = canvas.toDataURL('image/webp', 0.84);
+    if (webp.startsWith('data:image/webp')) return webp;
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 type ThemeColors = {
@@ -1072,9 +1104,15 @@ export default function Studio({
         </header>
         <div className="booking-hero">
           <div className="booking-hero-inner">
+            {shop.avatar && (
+              <img
+                src={shop.avatar}
+                alt={shop.name}
+                className="booking-hero-avatar"
+              />
+            )}
             <span className="eyebrow">A MOMENT JUST FOR YOU</span>
             <h1>{shop.name}</h1>
-            <p>{shop.description}</p>
             <span className="subtle-chip">
               選擇時間 · 留下資料 · 等待店家確認
             </span>
@@ -1353,7 +1391,11 @@ export default function Studio({
               <p>{tabDescriptions[tab]}</p>
             </div>
             <div className="studio-badge">
-              <span className="avatar">{shop.name.slice(0, 1)}</span>
+              {shop.avatar ? (
+                <img src={shop.avatar} alt={shop.name} className="avatar-img" />
+              ) : (
+                <span className="avatar">{shop.name.slice(0, 1)}</span>
+              )}
               <div>
                 <b>{shop.name}</b>
               </div>
@@ -1697,6 +1739,8 @@ export default function Studio({
               <ThemeStudioCard
                 theme={theme}
                 setTheme={setTheme}
+                shopName={shop.name}
+                shopAvatar={shop.avatar}
                 busy={busy}
                 onEditingChange={(editing) => {
                   editingThemeRef.current = editing;
@@ -1716,49 +1760,19 @@ export default function Studio({
                 }}
               />
 
-              <section className="card settings-card">
-                <span className="eyebrow">STUDIO PROFILE</span>
-                <h2>工作室資訊</h2>
-                <p className="muted">這些內容會顯示在客人的專屬預約頁。</p>
-                <form
-                  key={shop.name + shop.description}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    try {
-                      await act(
-                        {
-                          action: 'settings',
-                          name: f.get('name'),
-                          description: f.get('description'),
-                        },
-                        '工作室資訊已儲存',
-                      );
-                    } catch {}
-                  }}
-                >
-                  <label>
-                    工作室名稱
-                    <input
-                      name="name"
-                      defaultValue={shop.name}
-                      maxLength={50}
-                      required
-                    />
-                  </label>
-                  <label>
-                    給客人的一句話
-                    <textarea
-                      name="description"
-                      defaultValue={shop.description}
-                      maxLength={200}
-                    />
-                  </label>
-                  <button type="submit" className="btn primary" disabled={busy}>
-                    儲存變更 <Check size={16} />
-                  </button>
-                </form>
-              </section>
+              <StudioProfileCard
+                key={`${shop.name}|${shop.avatar || ''}`}
+                shop={shop}
+                busy={busy}
+                onSave={async (name, avatar) => {
+                  try {
+                    await act(
+                      { action: 'settings', name, avatar },
+                      '工作室資訊已儲存',
+                    );
+                  } catch {}
+                }}
+              />
 
               <ServicesSettingsCard
                 key={services.map((s) => `${s.id}:${s.name}:${s.duration_minutes}`).join('|')}
@@ -1899,15 +1913,111 @@ export default function Studio({
   );
 }
 
+function StudioProfileCard({
+  shop,
+  busy,
+  onSave,
+}: {
+  shop: Shop;
+  busy: boolean;
+  onSave: (name: string, avatar: string | null) => Promise<void>;
+}) {
+  const [name, setName] = useState(shop.name);
+  const [avatar, setAvatar] = useState<string | null>(shop.avatar || null);
+  const [compressing, setCompressing] = useState(false);
+
+  return (
+    <section className="card settings-card">
+      <span className="eyebrow">STUDIO PROFILE</span>
+      <h2>工作室資訊</h2>
+      <p className="muted">頭貼與名稱會同步顯示在後台與客人的專屬預約頁。</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          await onSave(name, avatar);
+        }}
+      >
+        <div className="avatar-upload-box">
+          <div className="avatar-preview-wrap">
+            {avatar ? (
+              <img src={avatar} alt={name} className="avatar-preview-img" />
+            ) : (
+              <span className="avatar-preview-fallback">
+                {(name || shop.name).slice(0, 1)}
+              </span>
+            )}
+          </div>
+          <div className="avatar-upload-actions">
+            <strong>工作室頭貼</strong>
+            <small>自動裁切為正方形小圖（建議 1:1 照片）</small>
+            <div className="avatar-btn-row">
+              <label className="btn small avatar-file-btn">
+                <Upload size={14} />
+                {compressing ? '處理中...' : avatar ? '更換頭貼' : '上傳頭貼'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={busy || compressing}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setCompressing(true);
+                    try {
+                      const compressed = await compressAvatarImage(file);
+                      setAvatar(compressed);
+                    } catch {
+                      alert('圖片處理失敗，請換一張圖片再試');
+                    } finally {
+                      setCompressing(false);
+                    }
+                  }}
+                />
+              </label>
+              {avatar && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() => setAvatar(null)}
+                >
+                  移除頭貼
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <label>
+          工作室名稱
+          <input
+            name="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={50}
+            required
+          />
+        </label>
+        <button type="submit" className="btn primary" disabled={busy || compressing}>
+          儲存變更 <Check size={16} />
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function ThemeStudioCard({
   theme,
   setTheme,
+  shopName,
+  shopAvatar,
   busy,
   onEditingChange,
   onSave,
 }: {
   theme: ThemeColors;
   setTheme: (t: ThemeColors) => void;
+  shopName: string;
+  shopAvatar?: string | null;
   busy: boolean;
   onEditingChange: (editing: boolean) => void;
   onSave: (t: ThemeColors) => Promise<void>;
@@ -1918,6 +2028,7 @@ function ThemeStudioCard({
     hexToHsv(currentHex),
   );
   const [hexDraft, setHexDraft] = useState(currentHex);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
@@ -1968,11 +2079,23 @@ function ThemeStudioCard({
 
   return (
     <section className="card settings-card theme-studio-card">
-      <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
-      <h2>自訂工作室專屬配色</h2>
-      <p className="muted">
-        點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，並同步套用至管理後台、客人預約頁與 IG 空檔時刻表。
-      </p>
+      <div className="theme-studio-header">
+        <div>
+          <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
+          <h2>自訂工作室專屬配色</h2>
+          <p className="muted">
+            點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn pink-btn theme-preview-btn"
+          onClick={() => setPreviewOpen(true)}
+        >
+          <Eye size={15} />
+          預覽客人預約頁
+        </button>
+      </div>
 
       <div className="theme-studio-layout">
         <div>
@@ -2155,6 +2278,244 @@ function ThemeStudioCard({
           </div>
         </div>
       </div>
+
+      {previewOpen && (
+        <Modal
+          title="客人預約頁即時預覽"
+          wide
+          onClose={() => setPreviewOpen(false)}
+        >
+          <div className="booking-live-preview-wrap">
+            <small>以下為客人打開專屬預約連結時看到的實際配色效果，記得儲存配色才會正式生效。</small>
+            <div
+              className="booking-live-preview"
+              style={{
+                background: derived['--cream'],
+                borderColor: derived['--green'],
+              }}
+            >
+              <div
+                className="blp-header"
+                style={{
+                  background: derived['--cream'],
+                  borderBottomColor: derived['--green'],
+                }}
+              >
+                <span className="blp-brand" style={{ color: derived['--ink'] }}>
+                  <i
+                    className="blp-brand-mark"
+                    style={{
+                      background: derived['--green'],
+                      boxShadow: `inset 0 -3px 0 ${derived['--pink']}`,
+                    }}
+                  />
+                  GOODTIME
+                </span>
+                <span
+                  className="blp-badge"
+                  style={{
+                    background: derived['--pink'],
+                    color: derived['--green'],
+                  }}
+                >
+                  專屬預約頁
+                </span>
+              </div>
+              <div
+                className="blp-hero-stripes"
+                style={{
+                  background: `repeating-linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                }}
+              >
+                <div
+                  className="blp-hero-inner"
+                  style={{
+                    background: derived['--cream'],
+                    borderColor: derived['--green'],
+                  }}
+                >
+                  {shopAvatar && (
+                    <img src={shopAvatar} alt={shopName} className="blp-avatar" />
+                  )}
+                  <strong style={{ color: derived['--green'] }}>
+                    {shopName}
+                  </strong>
+                  <span
+                    className="blp-chip"
+                    style={{
+                      background: derived['--pink'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    選擇時間 · 留下資料 · 等待店家確認
+                  </span>
+                </div>
+              </div>
+              <div
+                className="blp-ticker"
+                style={{
+                  background: derived['--cream'],
+                  borderTopColor: derived['--green'],
+                  color: derived['--green'],
+                }}
+              >
+                從空檔到見面，中間只差一個預約連結
+              </div>
+              <div className="blp-body">
+                <div
+                  className="blp-cal-card"
+                  style={{ borderColor: derived['--border'] }}
+                >
+                  <div className="blp-cal-head">
+                    <span style={{ color: derived['--ink'] }}>2026 年 12 月</span>
+                    <em
+                      style={{
+                        background: derived['--green-soft'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      回到今天
+                    </em>
+                  </div>
+                  <div
+                    className="blp-weekdays"
+                    style={{
+                      background: derived['--cream'],
+                      color: derived['--green'],
+                      borderColor: derived['--border'],
+                    }}
+                  >
+                    {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
+                      <span key={w}>{w}</span>
+                    ))}
+                  </div>
+                  <div className="blp-cal-days">
+                    {Array.from({ length: 21 }, (_, i) => i + 6).map((day, idx) => {
+                      const isSelected = day === 14;
+                      const hasSlots =
+                        day === 10 || day === 14 || day === 18 || day === 22;
+                      return (
+                        <div
+                          key={day}
+                          className={`blp-day-cell ${idx >= 14 ? 'blp-day-extra' : ''}`}
+                          style={{
+                            background: isSelected
+                              ? derived['--pink-soft']
+                              : '#ffffff',
+                            borderColor: isSelected
+                              ? derived['--green']
+                              : derived['--border'],
+                          }}
+                        >
+                          <b style={{ color: derived['--ink'] }}>{day}</b>
+                          {hasSlots && (
+                            <span
+                              style={{
+                                background: derived['--green-soft'],
+                                color: derived['--green'],
+                              }}
+                            >
+                              {day === 10
+                                ? '11:00'
+                                : day === 14
+                                  ? '14:00'
+                                  : day === 18
+                                    ? '15:00'
+                                    : '13:00'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div
+                  className="blp-times-card"
+                  style={{ borderColor: derived['--border'] }}
+                >
+                  <small style={{ color: derived['--green'] }}>12 月 14 日</small>
+                  <div
+                    className="blp-slot-btn"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>10:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn blp-slot-extra"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>12:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>14:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn blp-slot-btn-hover"
+                    style={{
+                      background: derived['--green'],
+                      borderColor: derived['--green'],
+                      color: '#ffffff',
+                    }}
+                  >
+                    <b>16:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <p className="blp-tip" style={{ color: derived['--muted'] }}>
+                    送出後會先保留時段，待店家確認後才正式成立。
+                  </p>
+                </div>
+              </div>
+              <div className="blp-footer-space" />
+            </div>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }
@@ -2280,10 +2641,12 @@ function SlotRow({
 
 function Modal({
   title,
+  wide = false,
   onClose,
   children,
 }: {
   title: string;
+  wide?: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -2297,7 +2660,7 @@ function Modal({
   }, []);
   return (
     <dialog
-      className="modal"
+      className={`modal ${wide ? 'wide' : ''}`}
       ref={ref}
       onCancel={onClose}
       onClick={(e) => {
