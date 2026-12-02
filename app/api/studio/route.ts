@@ -268,13 +268,8 @@ export async function POST(req: Request) {
         const duration = Number(item.duration_minutes);
         if (!name) continue;
         if (name.length > 50) return fail("項目名稱限 50 字內");
-        if (
-          !Number.isInteger(duration) ||
-          duration < 30 ||
-          duration > 480 ||
-          duration % 30 !== 0
-        ) {
-          return fail("項目時間需為 30 分鐘為單位（30～480 分鐘）");
+        if (!Number.isInteger(duration) || duration < 60 || duration > 480) {
+          return fail("項目時間需介於 1 小時至 8 小時之間（60～480 分鐘）");
         }
         cleaned.push({
           id:

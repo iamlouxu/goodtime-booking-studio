@@ -2192,6 +2192,105 @@ button.stat-card:hover {
   margin-bottom: 14px !important;
 }
 
+.service-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.service-item-card {
+  background: var(--cream);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.service-item-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.service-item-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.service-item-name span,
+.service-time-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.service-item-name input {
+  background: #ffffff;
+}
+
+.service-time-block {
+  margin-top: 12px;
+}
+
+.service-time-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+}
+
+.service-time-box strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.service-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.service-reset-btn:hover {
+  background: var(--pink-soft);
+  color: var(--green);
+}
+
+.service-time-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.service-time-pills button {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.service-time-pills button:hover:not(:disabled) {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: var(--green);
+}
+
 /* Poster Generator */
 .poster-layout {
   display: grid;
@@ -3101,6 +3200,33 @@ button.stat-card:hover {
   box-shadow: 0 0 0 3px rgba(242, 186, 201, 0.2);
 }
 
+.login-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.login-password-wrap input {
+  padding-right: 44px;
+}
+
+.login-eye-btn {
+  position: absolute;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.login-eye-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .login-error {
   margin-top: 14px;
   padding: 10px 14px;
@@ -3285,6 +3411,12 @@ button.stat-card:hover {
   }
   .welcome-main {
     grid-template-columns: 1fr;
+  }
+  .welcome-art {
+    justify-content: center;
+  }
+  .art-arch {
+    margin: 0 auto;
   }
   .welcome-nav {
     display: none;
