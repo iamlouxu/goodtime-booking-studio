@@ -31,6 +31,7 @@ import {
   ChevronDown,
   Palette,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 
 type Slot = {
@@ -50,6 +51,7 @@ type Shop = {
   name: string;
   description: string;
   theme?: string | null;
+  avatar?: string | null;
 };
 
 type ServiceItem = {
@@ -60,7 +62,44 @@ type ServiceItem = {
   sort_order?: number;
 };
 
-const DURATION_OPTIONS = [30, 60, 90, 120, 150, 180, 210, 240];
+function formatDuration(minutes: number): string {
+  const safe = Math.max(0, Math.round(minutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h > 0 && m > 0) return `${h} 小時 ${m} 分鐘`;
+  if (h > 0) return `${h} 小時`;
+  return `${m} 分鐘`;
+}
+
+async function compressAvatarImage(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('請選擇圖片檔案');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('圖片讀取失敗'));
+      el.src = url;
+    });
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('瀏覽器不支援圖片處理');
+    const minSide = Math.min(img.width, img.height);
+    const sx = (img.width - minSide) / 2;
+    const sy = (img.height - minSide) / 2;
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    const webp = canvas.toDataURL('image/webp', 0.84);
+    if (webp.startsWith('data:image/webp')) return webp;
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 type ThemeColors = {
   primary: string;
@@ -516,10 +555,7 @@ function Welcome() {
                 讓工作室的每一個空檔，都剛剛好
               </p>
               <div className="welcome-cta-group">
-                <span className="btn primary large welcome-cta-static">
-                  建立我的工作室 <ArrowRight size={18} />
-                </span>
-                <a className="btn pink-btn large" href="/login">
+                <a className="btn primary large" href="/login">
                   登入管理後台
                 </a>
               </div>
@@ -561,73 +597,6 @@ function Welcome() {
           <span>all it takes is one booking link.</span>
         </span>
       </div>
-    </div>
-  );
-}
-
-function DurationSelect({
-  value,
-  onChange,
-}: {
-  value: number;
-  onChange: (mins: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: MouseEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div className={`duration-select ${open ? 'is-open' : ''}`} ref={wrapRef}>
-      <button
-        type="button"
-        className="duration-select-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span>{value} 分鐘</span>
-        <ChevronDown size={15} className="duration-select-arrow" />
-      </button>
-      {open && (
-        <div className="duration-select-menu" role="listbox">
-          {DURATION_OPTIONS.map((mins) => {
-            const active = mins === value;
-            return (
-              <button
-                type="button"
-                role="option"
-                aria-selected={active}
-                key={mins}
-                className={`duration-select-option ${active ? 'active' : ''}`}
-                onClick={() => {
-                  onChange(mins);
-                  setOpen(false);
-                }}
-              >
-                <span>{mins} 分鐘</span>
-                {active && <Check size={14} />}
-              </button>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
@@ -678,7 +647,7 @@ function ServiceSelect({
       >
         <span>
           {selectedService
-            ? `${selectedService.name}（${selectedService.duration_minutes} 分鐘）`
+            ? `${selectedService.name}（${formatDuration(selectedService.duration_minutes)}）`
             : '請選擇預約項目'}
         </span>
         <ChevronDown size={15} className="duration-select-arrow" />
@@ -700,7 +669,7 @@ function ServiceSelect({
                 }}
               >
                 <span>
-                  {svc.name}（{svc.duration_minutes} 分鐘）
+                  {svc.name}（{formatDuration(svc.duration_minutes)}）
                 </span>
                 {active && <Check size={14} />}
               </button>
@@ -728,17 +697,33 @@ function ServicesSettingsCard({
       ? services.map((s) => ({
           id: s.id,
           name: s.name,
-          duration_minutes: s.duration_minutes,
+          duration_minutes: Math.max(60, s.duration_minutes),
         }))
       : [{ id: 'new-1', name: '', duration_minutes: 60 }],
   );
+
+  function addMinutes(idx: number, delta: number) {
+    setRows((prev) =>
+      prev.map((r, i) =>
+        i === idx
+          ? {
+              ...r,
+              duration_minutes: Math.min(
+                480,
+                Math.max(60, r.duration_minutes + delta),
+              ),
+            }
+          : r,
+      ),
+    );
+  }
 
   return (
     <section className="card settings-card services-settings-card">
       <span className="eyebrow">STUDIO SERVICES</span>
       <h2>項目與時間設定</h2>
       <p className="muted">
-        設定工作室提供的項目與時間（以 30 分鐘為單位），客人預約時將可選擇項目。
+        設定工作室提供的項目與時間（最少 1 小時，最多 8 小時），至少需保留一個項目。
       </p>
       <form
         onSubmit={async (e) => {
@@ -748,51 +733,88 @@ function ServicesSettingsCard({
           await onSave(valid);
         }}
       >
-        <div
-          className={`service-rows-head ${rows.length > 1 ? 'has-remove' : ''}`}
-        >
-          <span>項目名稱</span>
-          <span>所需時間</span>
-        </div>
-        <div className="service-rows-list">
+        <div className="service-cards-list">
           {rows.map((item, idx) => (
-            <div className="service-input-row" key={item.id}>
-              <input
-                type="text"
-                maxLength={50}
-                required={idx === 0}
-                placeholder="輸入項目名稱"
-                value={item.name}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setRows((prev) =>
-                    prev.map((r, i) => (i === idx ? { ...r, name: val } : r)),
-                  );
-                }}
-              />
-              <DurationSelect
-                value={item.duration_minutes}
-                onChange={(val) => {
-                  setRows((prev) =>
-                    prev.map((r, i) =>
-                      i === idx ? { ...r, duration_minutes: val } : r,
-                    ),
-                  );
-                }}
-              />
-              {rows.length > 1 && (
-                <button
-                  type="button"
-                  className="icon-btn service-remove-btn"
-                  aria-label="刪除此項目"
-                  title="刪除此項目"
-                  onClick={() =>
-                    setRows((prev) => prev.filter((_, i) => i !== idx))
-                  }
-                >
-                  <X size={15} />
-                </button>
-              )}
+            <div className="service-item-card" key={item.id}>
+              <div className="service-item-top">
+                <div className="service-item-name">
+                  <span>項目名稱</span>
+                  <input
+                    type="text"
+                    maxLength={50}
+                    required={idx === 0}
+                    placeholder="例如：單色凝膠、造型設計"
+                    value={item.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRows((prev) =>
+                        prev.map((r, i) =>
+                          i === idx ? { ...r, name: val } : r,
+                        ),
+                      );
+                    }}
+                  />
+                </div>
+                {rows.length > 1 && (
+                  <button
+                    type="button"
+                    className="icon-btn service-remove-btn"
+                    aria-label="刪除此項目"
+                    title="刪除此項目"
+                    onClick={() =>
+                      setRows((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+
+              <div className="service-time-block">
+                <span className="service-time-label">花費時間</span>
+                <div className="service-time-box">
+                  <strong>{formatDuration(item.duration_minutes)}</strong>
+                  {item.duration_minutes > 60 && (
+                    <button
+                      type="button"
+                      className="service-reset-btn"
+                      onClick={() =>
+                        setRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, duration_minutes: 60 } : r,
+                          ),
+                        )
+                      }
+                    >
+                      <RotateCcw size={12} />
+                      重置 1 小時
+                    </button>
+                  )}
+                </div>
+                <div className="service-time-pills">
+                  <button
+                    type="button"
+                    disabled={item.duration_minutes >= 480}
+                    onClick={() => addMinutes(idx, 60)}
+                  >
+                    + 1 小時
+                  </button>
+                  <button
+                    type="button"
+                    disabled={item.duration_minutes >= 480}
+                    onClick={() => addMinutes(idx, 30)}
+                  >
+                    + 30 分
+                  </button>
+                  <button
+                    type="button"
+                    disabled={item.duration_minutes >= 480}
+                    onClick={() => addMinutes(idx, 10)}
+                  >
+                    + 10 分
+                  </button>
+                </div>
+              </div>
             </div>
           ))}
         </div>
@@ -834,11 +856,6 @@ export default function Studio({
   const [shop, setShop] = useState<Shop | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
-  const [draftServices, setDraftServices] = useState<
-    { id: string; name: string; duration_minutes: number }[]
-  >([
-    { id: 'draft-1', name: '', duration_minutes: 60 },
-  ]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -1029,21 +1046,20 @@ export default function Studio({
         <Brand />
         {notice}
         <div className="setup-card">
-          <span className="eyebrow">STEP 1 OF 2 · WELCOME TO YOUR STUDIO</span>
+          <span className="eyebrow">WELCOME TO YOUR LITTLE STUDIO</span>
           <Flower2 size={52} strokeWidth={1.2} />
           <h1>
             美好的開始，
             <br />
             從你的工作室名字開始。
           </h1>
-          <p>建立後就有專屬預約連結。你可以隨時更改店名。</p>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               try {
                 await act(
                   { action: 'create', name: newName },
-                  '工作室已建立，接著請新增你的服務項目',
+                  '工作室已建立，來新增第一個時段吧',
                 );
               } catch {}
             }}
@@ -1058,127 +1074,9 @@ export default function Studio({
               />
             </label>
             <button type="submit" className="btn primary" disabled={busy}>
-              下一步：新增項目 <ArrowRight size={18} />
+              建立工作室 <ArrowRight size={18} />
             </button>
           </form>
-          <small>各帳號的工作室獨立管理，客人的資料不會公開。</small>
-        </div>
-      </div>
-    );
-  }
-
-  if (shop && !customer && services.length === 0) {
-    return (
-      <div className="onboarding">
-        <Brand />
-        {notice}
-        <div className="setup-card setup-services-card">
-          <span className="eyebrow">STEP 2 OF 2 · STUDIO SERVICES</span>
-          <Flower2 size={46} strokeWidth={1.2} />
-          <h1>
-            新增你的項目，
-            <br />
-            讓時間自動為你留白。
-          </h1>
-          <p>
-            設定每個項目的時間（以 30 分鐘為單位），客人預約時系統會自動為你保留所需時段。
-          </p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const valid = draftServices.filter((s) => s.name.trim());
-              if (!valid.length) {
-                setToast('請至少填寫一個項目名稱');
-                return;
-              }
-              try {
-                await act(
-                  { action: 'save_services', services: valid },
-                  '項目設定完成，歡迎來到管理後台！',
-                );
-              } catch {}
-            }}
-          >
-            <div
-              className={`service-rows-head ${draftServices.length > 1 ? 'has-remove' : ''}`}
-            >
-              <span>項目名稱</span>
-              <span>所需時間</span>
-            </div>
-            <div className="service-rows-list">
-              {draftServices.map((item, idx) => (
-                <div className="service-input-row" key={item.id}>
-                  <input
-                    type="text"
-                    maxLength={50}
-                    required={idx === 0}
-                    placeholder={
-                      idx === 0
-                        ? '例如：單色凝膠'
-                        : idx === 1
-                          ? '例如：造型設計'
-                          : '輸入項目名稱'
-                    }
-                    value={item.name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setDraftServices((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, name: val } : r,
-                        ),
-                      );
-                    }}
-                  />
-                  <DurationSelect
-                    value={item.duration_minutes}
-                    onChange={(val) => {
-                      setDraftServices((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, duration_minutes: val } : r,
-                        ),
-                      );
-                    }}
-                  />
-                  {draftServices.length > 1 && (
-                    <button
-                      type="button"
-                      className="icon-btn service-remove-btn"
-                      aria-label="刪除此項目"
-                      title="刪除此項目"
-                      onClick={() =>
-                        setDraftServices((prev) =>
-                          prev.filter((_, i) => i !== idx),
-                        )
-                      }
-                    >
-                      <X size={15} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn dashed service-add-row-btn"
-              onClick={() =>
-                setDraftServices((prev) => [
-                  ...prev,
-                  {
-                    id: 'draft-' + Date.now() + '-' + prev.length,
-                    name: '',
-                    duration_minutes: 60,
-                  },
-                ])
-              }
-            >
-              <Plus size={16} />
-              新增一項
-            </button>
-            <button type="submit" className="btn primary" disabled={busy}>
-              完成設定，進入管理後台 <ArrowRight size={18} />
-            </button>
-          </form>
-          <small>進入後台後，你隨時可以在「工作室設定」中新增或調整項目。</small>
         </div>
       </div>
     );
@@ -1206,9 +1104,15 @@ export default function Studio({
         </header>
         <div className="booking-hero">
           <div className="booking-hero-inner">
+            {shop.avatar && (
+              <img
+                src={shop.avatar}
+                alt={shop.name}
+                className="booking-hero-avatar"
+              />
+            )}
             <span className="eyebrow">A MOMENT JUST FOR YOU</span>
             <h1>{shop.name}</h1>
-            <p>{shop.description}</p>
             <span className="subtle-chip">
               選擇時間 · 留下資料 · 等待店家確認
             </span>
@@ -1315,7 +1219,7 @@ export default function Studio({
                     return svc ? (
                       <>
                         <br />
-                        {svc.name}（{svc.duration_minutes} 分鐘）
+                        {svc.name}（{formatDuration(svc.duration_minutes)}）
                       </>
                     ) : null;
                   })()}
@@ -1473,72 +1377,8 @@ export default function Studio({
             登出帳號
           </button>
         </div>
-        <div className="sidebar-bottom">
-          <div className="little-note">
-            <Flower2 size={24} strokeWidth={1.2} />
-            <p>
-              留一點時間，
-              <br />
-              給喜歡的日常。
-            </p>
-            <small>MAKE ROOM FOR GOOD THINGS</small>
-          </div>
-        </div>
       </aside>
       <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar-welcome">
-            <strong>Welcome, {shop.name}!</strong>
-            <div className="breadcrumb">
-              我的工作室 <span>·</span> <b>{tabBreadcrumbLabels[tab]}</b>{' '}
-              <span>·</span> <i>即時掌握你的工作室預約與美好日常</i>
-            </div>
-          </div>
-          <div className="topbar-right">
-            <span className="sync">
-              <span className="green-dot" />
-              {error ? '連線中斷' : '雲端已同步'}
-            </span>
-            <button
-              type="button"
-              className="circle-icon-btn"
-              onClick={copyLink}
-              title="複製預約連結"
-              aria-label="複製預約連結"
-            >
-              <Copy size={16} />
-            </button>
-            <a
-              className="circle-icon-btn"
-              href={'/book/' + shop.id}
-              target="_blank"
-              rel="noreferrer"
-              title="開啟客人預約頁"
-              aria-label="開啟客人預約頁"
-            >
-              <ExternalLink size={16} />
-            </a>
-            <button
-              type="button"
-              className="circle-icon-btn has-dot"
-              onClick={() => {
-                setRequestFilter('pending');
-                setTab('requests');
-              }}
-              title="查看待確認預約"
-              aria-label="查看待確認預約"
-            >
-              <Bell size={16} />
-            </button>
-            <div className="studio-badge">
-              <span className="avatar">{shop.name.slice(0, 1)}</span>
-              <div>
-                <b>{shop.name}</b>
-                <small>獨立工作室</small>
-              </div>
-            </div>
-          </div>
-        </header>
         <main className="workspace">
           <div className="page-heading">
             <div>
@@ -1550,46 +1390,15 @@ export default function Studio({
               <h1>{tabHeadings[tab]}</h1>
               <p>{tabDescriptions[tab]}</p>
             </div>
-            <div className="heading-actions">
-              <div
-                className="search-pill"
-                onClick={() => setTab('requests')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setTab('requests');
-                }}
-              >
-                <span>
-                  {monthLabel(month)} · 共 {slots.length} 個時段紀錄
-                </span>
-                <Search size={15} />
-              </div>
-              {tab === 'calendar' ? (
-                <>
-                  <button type="button" className="btn" onClick={copyLink}>
-                    <Link2 size={16} />
-                    複製預約連結
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => setModal(true)}
-                  >
-                    <Plus size={17} />
-                    新增時段
-                  </button>
-                </>
+            <div className="studio-badge">
+              {shop.avatar ? (
+                <img src={shop.avatar} alt={shop.name} className="avatar-img" />
               ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setTab('calendar')}
-                >
-                  <SlidersHorizontal size={15} />
-                  返回月曆
-                </button>
+                <span className="avatar">{shop.name.slice(0, 1)}</span>
               )}
+              <div>
+                <b>{shop.name}</b>
+              </div>
             </div>
           </div>
 
@@ -1726,12 +1535,6 @@ export default function Studio({
                     selected={selected}
                     onSelect={setSelected}
                   />
-                  <div className="calendar-footer">
-                    <span>
-                      <Clock3 size={13} /> 台北時間 GMT+8
-                    </span>
-                    <span>點選日期，管理當日時段</span>
-                  </div>
                 </section>
 
                 <aside className="card day-panel">
@@ -1936,6 +1739,8 @@ export default function Studio({
               <ThemeStudioCard
                 theme={theme}
                 setTheme={setTheme}
+                shopName={shop.name}
+                shopAvatar={shop.avatar}
                 busy={busy}
                 onEditingChange={(editing) => {
                   editingThemeRef.current = editing;
@@ -1955,49 +1760,19 @@ export default function Studio({
                 }}
               />
 
-              <section className="card settings-card">
-                <span className="eyebrow">STUDIO PROFILE</span>
-                <h2>工作室資訊</h2>
-                <p className="muted">這些內容會顯示在客人的專屬預約頁。</p>
-                <form
-                  key={shop.name + shop.description}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    try {
-                      await act(
-                        {
-                          action: 'settings',
-                          name: f.get('name'),
-                          description: f.get('description'),
-                        },
-                        '工作室資訊已儲存',
-                      );
-                    } catch {}
-                  }}
-                >
-                  <label>
-                    工作室名稱
-                    <input
-                      name="name"
-                      defaultValue={shop.name}
-                      maxLength={50}
-                      required
-                    />
-                  </label>
-                  <label>
-                    給客人的一句話
-                    <textarea
-                      name="description"
-                      defaultValue={shop.description}
-                      maxLength={200}
-                    />
-                  </label>
-                  <button type="submit" className="btn primary" disabled={busy}>
-                    儲存變更 <Check size={16} />
-                  </button>
-                </form>
-              </section>
+              <StudioProfileCard
+                key={`${shop.name}|${shop.avatar || ''}`}
+                shop={shop}
+                busy={busy}
+                onSave={async (name, avatar) => {
+                  try {
+                    await act(
+                      { action: 'settings', name, avatar },
+                      '工作室資訊已儲存',
+                    );
+                  } catch {}
+                }}
+              />
 
               <ServicesSettingsCard
                 key={services.map((s) => `${s.id}:${s.name}:${s.duration_minutes}`).join('|')}
@@ -2059,11 +1834,6 @@ export default function Studio({
               </section>
             </div>
           )}
-
-          <div className="workspace-footer">
-            <span>GOODTIME，讓經營多一點從容。</span>
-            <span>GOODTIME · BOOKING STUDIO</span>
-          </div>
         </main>
       </div>
 
@@ -2143,15 +1913,111 @@ export default function Studio({
   );
 }
 
+function StudioProfileCard({
+  shop,
+  busy,
+  onSave,
+}: {
+  shop: Shop;
+  busy: boolean;
+  onSave: (name: string, avatar: string | null) => Promise<void>;
+}) {
+  const [name, setName] = useState(shop.name);
+  const [avatar, setAvatar] = useState<string | null>(shop.avatar || null);
+  const [compressing, setCompressing] = useState(false);
+
+  return (
+    <section className="card settings-card">
+      <span className="eyebrow">STUDIO PROFILE</span>
+      <h2>工作室資訊</h2>
+      <p className="muted">頭貼與名稱會同步顯示在後台與客人的專屬預約頁。</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          await onSave(name, avatar);
+        }}
+      >
+        <div className="avatar-upload-box">
+          <div className="avatar-preview-wrap">
+            {avatar ? (
+              <img src={avatar} alt={name} className="avatar-preview-img" />
+            ) : (
+              <span className="avatar-preview-fallback">
+                {(name || shop.name).slice(0, 1)}
+              </span>
+            )}
+          </div>
+          <div className="avatar-upload-actions">
+            <strong>工作室頭貼</strong>
+            <small>自動裁切為正方形小圖（建議 1:1 照片）</small>
+            <div className="avatar-btn-row">
+              <label className="btn small avatar-file-btn">
+                <Upload size={14} />
+                {compressing ? '處理中...' : avatar ? '更換頭貼' : '上傳頭貼'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={busy || compressing}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setCompressing(true);
+                    try {
+                      const compressed = await compressAvatarImage(file);
+                      setAvatar(compressed);
+                    } catch {
+                      alert('圖片處理失敗，請換一張圖片再試');
+                    } finally {
+                      setCompressing(false);
+                    }
+                  }}
+                />
+              </label>
+              {avatar && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() => setAvatar(null)}
+                >
+                  移除頭貼
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <label>
+          工作室名稱
+          <input
+            name="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={50}
+            required
+          />
+        </label>
+        <button type="submit" className="btn primary" disabled={busy || compressing}>
+          儲存變更 <Check size={16} />
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function ThemeStudioCard({
   theme,
   setTheme,
+  shopName,
+  shopAvatar,
   busy,
   onEditingChange,
   onSave,
 }: {
   theme: ThemeColors;
   setTheme: (t: ThemeColors) => void;
+  shopName: string;
+  shopAvatar?: string | null;
   busy: boolean;
   onEditingChange: (editing: boolean) => void;
   onSave: (t: ThemeColors) => Promise<void>;
@@ -2162,6 +2028,7 @@ function ThemeStudioCard({
     hexToHsv(currentHex),
   );
   const [hexDraft, setHexDraft] = useState(currentHex);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
@@ -2212,11 +2079,23 @@ function ThemeStudioCard({
 
   return (
     <section className="card settings-card theme-studio-card">
-      <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
-      <h2>自訂工作室專屬配色</h2>
-      <p className="muted">
-        點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，並同步套用至管理後台、客人預約頁與 IG 空檔時刻表。
-      </p>
+      <div className="theme-studio-header">
+        <div>
+          <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
+          <h2>自訂工作室專屬配色</h2>
+          <p className="muted">
+            點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn pink-btn theme-preview-btn"
+          onClick={() => setPreviewOpen(true)}
+        >
+          <Eye size={15} />
+          預覽客人預約頁
+        </button>
+      </div>
 
       <div className="theme-studio-layout">
         <div>
@@ -2399,6 +2278,244 @@ function ThemeStudioCard({
           </div>
         </div>
       </div>
+
+      {previewOpen && (
+        <Modal
+          title="客人預約頁即時預覽"
+          wide
+          onClose={() => setPreviewOpen(false)}
+        >
+          <div className="booking-live-preview-wrap">
+            <small>以下為客人打開專屬預約連結時看到的實際配色效果，記得儲存配色才會正式生效。</small>
+            <div
+              className="booking-live-preview"
+              style={{
+                background: derived['--cream'],
+                borderColor: derived['--green'],
+              }}
+            >
+              <div
+                className="blp-header"
+                style={{
+                  background: derived['--cream'],
+                  borderBottomColor: derived['--green'],
+                }}
+              >
+                <span className="blp-brand" style={{ color: derived['--ink'] }}>
+                  <i
+                    className="blp-brand-mark"
+                    style={{
+                      background: derived['--green'],
+                      boxShadow: `inset 0 -3px 0 ${derived['--pink']}`,
+                    }}
+                  />
+                  GOODTIME
+                </span>
+                <span
+                  className="blp-badge"
+                  style={{
+                    background: derived['--pink'],
+                    color: derived['--green'],
+                  }}
+                >
+                  專屬預約頁
+                </span>
+              </div>
+              <div
+                className="blp-hero-stripes"
+                style={{
+                  background: `repeating-linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                }}
+              >
+                <div
+                  className="blp-hero-inner"
+                  style={{
+                    background: derived['--cream'],
+                    borderColor: derived['--green'],
+                  }}
+                >
+                  {shopAvatar && (
+                    <img src={shopAvatar} alt={shopName} className="blp-avatar" />
+                  )}
+                  <strong style={{ color: derived['--green'] }}>
+                    {shopName}
+                  </strong>
+                  <span
+                    className="blp-chip"
+                    style={{
+                      background: derived['--pink'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    選擇時間 · 留下資料 · 等待店家確認
+                  </span>
+                </div>
+              </div>
+              <div
+                className="blp-ticker"
+                style={{
+                  background: derived['--cream'],
+                  borderTopColor: derived['--green'],
+                  color: derived['--green'],
+                }}
+              >
+                從空檔到見面，中間只差一個預約連結
+              </div>
+              <div className="blp-body">
+                <div
+                  className="blp-cal-card"
+                  style={{ borderColor: derived['--border'] }}
+                >
+                  <div className="blp-cal-head">
+                    <span style={{ color: derived['--ink'] }}>2026 年 12 月</span>
+                    <em
+                      style={{
+                        background: derived['--green-soft'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      回到今天
+                    </em>
+                  </div>
+                  <div
+                    className="blp-weekdays"
+                    style={{
+                      background: derived['--cream'],
+                      color: derived['--green'],
+                      borderColor: derived['--border'],
+                    }}
+                  >
+                    {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
+                      <span key={w}>{w}</span>
+                    ))}
+                  </div>
+                  <div className="blp-cal-days">
+                    {Array.from({ length: 21 }, (_, i) => i + 6).map((day, idx) => {
+                      const isSelected = day === 14;
+                      const hasSlots =
+                        day === 10 || day === 14 || day === 18 || day === 22;
+                      return (
+                        <div
+                          key={day}
+                          className={`blp-day-cell ${idx >= 14 ? 'blp-day-extra' : ''}`}
+                          style={{
+                            background: isSelected
+                              ? derived['--pink-soft']
+                              : '#ffffff',
+                            borderColor: isSelected
+                              ? derived['--green']
+                              : derived['--border'],
+                          }}
+                        >
+                          <b style={{ color: derived['--ink'] }}>{day}</b>
+                          {hasSlots && (
+                            <span
+                              style={{
+                                background: derived['--green-soft'],
+                                color: derived['--green'],
+                              }}
+                            >
+                              {day === 10
+                                ? '11:00'
+                                : day === 14
+                                  ? '14:00'
+                                  : day === 18
+                                    ? '15:00'
+                                    : '13:00'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div
+                  className="blp-times-card"
+                  style={{ borderColor: derived['--border'] }}
+                >
+                  <small style={{ color: derived['--green'] }}>12 月 14 日</small>
+                  <div
+                    className="blp-slot-btn"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>10:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn blp-slot-extra"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>12:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn"
+                    style={{
+                      background: derived['--cream'],
+                      borderColor: derived['--green'],
+                      color: derived['--green'],
+                    }}
+                  >
+                    <b>14:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <div
+                    className="blp-slot-btn blp-slot-btn-hover"
+                    style={{
+                      background: derived['--green'],
+                      borderColor: derived['--green'],
+                      color: '#ffffff',
+                    }}
+                  >
+                    <b>16:00</b>
+                    <span
+                      style={{
+                        background: derived['--pink'],
+                        color: derived['--green'],
+                      }}
+                    >
+                      可預約
+                    </span>
+                  </div>
+                  <p className="blp-tip" style={{ color: derived['--muted'] }}>
+                    送出後會先保留時段，待店家確認後才正式成立。
+                  </p>
+                </div>
+              </div>
+              <div className="blp-footer-space" />
+            </div>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }
@@ -2451,7 +2568,7 @@ function SlotRow({
               <h3>{s.customer}</h3>
               {bookedService && (
                 <span className="slot-service-badge">
-                  {bookedService.name} · {bookedService.duration_minutes} 分鐘
+                  {bookedService.name} · {formatDuration(bookedService.duration_minutes)}
                 </span>
               )}
             </div>
@@ -2524,10 +2641,12 @@ function SlotRow({
 
 function Modal({
   title,
+  wide = false,
   onClose,
   children,
 }: {
   title: string;
+  wide?: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -2541,7 +2660,7 @@ function Modal({
   }, []);
   return (
     <dialog
-      className="modal"
+      className={`modal ${wide ? 'wide' : ''}`}
       ref={ref}
       onCancel={onClose}
       onClick={(e) => {

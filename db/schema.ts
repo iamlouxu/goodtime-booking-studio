@@ -22,6 +22,7 @@ export const shops = sqliteTable("shops", {
   name: text("name").notNull(),
   description: text("description").notNull(),
   theme: text("theme"),
+  avatar: text("avatar"),
 });
 
 export const services = sqliteTable("services", {

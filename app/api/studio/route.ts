@@ -6,6 +6,7 @@ type ShopRow = {
   name: string;
   description: string;
   theme?: string | null;
+  avatar?: string | null;
 };
 
 const fail = (message: string, status = 400) =>
@@ -25,6 +26,17 @@ async function ensureThemeColumn() {
     // Column already exists
   }
   themeColEnsured = true;
+}
+
+let avatarColEnsured = false;
+async function ensureAvatarColumn() {
+  if (avatarColEnsured) return;
+  try {
+    await db().prepare("ALTER TABLE shops ADD COLUMN avatar text").run();
+  } catch {
+    // Column already exists
+  }
+  avatarColEnsured = true;
 }
 
 const nowLocal = () =>
@@ -52,6 +64,7 @@ function minutesToTime(mins: number): string {
 export async function GET(req: Request) {
   try {
     await ensureThemeColumn();
+    await ensureAvatarColumn();
     const u = new URL(req.url);
     const id = u.searchParams.get("shop");
     const month = u.searchParams.get("month");
@@ -65,7 +78,7 @@ export async function GET(req: Request) {
 
     if (id) {
       shop = await db()
-        .prepare("SELECT id, name, description, theme FROM shops WHERE id = ?")
+        .prepare("SELECT id, name, description, theme, avatar FROM shops WHERE id = ?")
         .bind(id)
         .first<ShopRow>();
     } else {
@@ -73,7 +86,7 @@ export async function GET(req: Request) {
       if (!user) return fail("請先登入", 401);
 
       shop = await db()
-        .prepare("SELECT id, name, description, theme FROM shops WHERE owner = ?")
+        .prepare("SELECT id, name, description, theme, avatar FROM shops WHERE owner = ?")
         .bind(user.userId)
         .first<ShopRow>();
       owner = true;
@@ -120,6 +133,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     await ensureThemeColumn();
+    await ensureAvatarColumn();
     const origin = req.headers.get("origin");
     if (origin && origin !== new URL(req.url).origin) {
       return fail("來源不符", 403);
@@ -130,7 +144,7 @@ export async function POST(req: Request) {
     }
 
     const raw = await req.text();
-    if (raw.length > 12000) return fail("資料過長");
+    if (raw.length > 250000) return fail("資料過長，請選擇較小的圖片");
     const b = JSON.parse(raw);
 
     // Customer booking action (no login required)
@@ -247,14 +261,34 @@ export async function POST(req: Request) {
 
     if (b.action === "settings") {
       const name = String(b.name || "").trim();
-      const desc = String(b.description || "").trim();
-      if (!name || name.length > 50 || desc.length > 200) {
-        return fail("店名限 50 字，介紹限 200 字");
+      if (!name || name.length > 50) {
+        return fail("店名限 1–50 字");
       }
-      await db()
-        .prepare("UPDATE shops SET name = ?, description = ? WHERE id = ?")
-        .bind(name, desc, shop.id)
-        .run();
+      const hasAvatarField = Object.prototype.hasOwnProperty.call(b, "avatar");
+      if (hasAvatarField) {
+        let nextAvatar: string | null = null;
+        if (b.avatar !== null && b.avatar !== "") {
+          if (
+            typeof b.avatar !== "string" ||
+            !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(
+              b.avatar,
+            ) ||
+            b.avatar.length > 160000
+          ) {
+            return fail("頭貼圖片格式不符或檔案過大");
+          }
+          nextAvatar = b.avatar;
+        }
+        await db()
+          .prepare("UPDATE shops SET name = ?, avatar = ? WHERE id = ?")
+          .bind(name, nextAvatar, shop.id)
+          .run();
+      } else {
+        await db()
+          .prepare("UPDATE shops SET name = ? WHERE id = ?")
+          .bind(name, shop.id)
+          .run();
+      }
       return Response.json({ ok: true });
     }
 
@@ -268,13 +302,8 @@ export async function POST(req: Request) {
         const duration = Number(item.duration_minutes);
         if (!name) continue;
         if (name.length > 50) return fail("項目名稱限 50 字內");
-        if (
-          !Number.isInteger(duration) ||
-          duration < 30 ||
-          duration > 480 ||
-          duration % 30 !== 0
-        ) {
-          return fail("項目時間需為 30 分鐘為單位（30～480 分鐘）");
+        if (!Number.isInteger(duration) || duration < 60 || duration > 480) {
+          return fail("項目時間需介於 1 小時至 8 小時之間（60～480 分鐘）");
         }
         cleaned.push({
           id:
