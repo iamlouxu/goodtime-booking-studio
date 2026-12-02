@@ -542,8 +542,9 @@ label > span {
 .studio-badge {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 10px;
-  padding: 4px 12px 4px 4px;
+  padding: 4px 14px 4px 4px;
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -3302,10 +3303,6 @@ button.stat-card:hover {
   .calendar-slot em {
     display: none;
   }
-  .page-heading {
-    align-items: flex-start;
-    flex-direction: column;
-  }
   .heading-actions {
     width: 100%;
     flex-wrap: wrap;
@@ -3477,13 +3474,14 @@ button.stat-card:hover {
   .topbar-welcome strong {
     font-size: 16px;
   }
-  .breadcrumb i,
-  .topbar-right .sync,
-  .studio-badge div {
-    display: none;
+  .page-heading {
+    gap: 12px;
   }
-  .studio-badge {
-    padding: 2px;
+  .page-heading h1 {
+    font-size: 20px;
+  }
+  .studio-badge b {
+    max-width: 84px;
   }
   .workspace {
     padding: 16px 16px 92px;

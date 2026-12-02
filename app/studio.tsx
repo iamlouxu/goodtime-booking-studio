@@ -1339,72 +1339,8 @@ export default function Studio({
             登出帳號
           </button>
         </div>
-        <div className="sidebar-bottom">
-          <div className="little-note">
-            <Flower2 size={24} strokeWidth={1.2} />
-            <p>
-              留一點時間，
-              <br />
-              給喜歡的日常。
-            </p>
-            <small>MAKE ROOM FOR GOOD THINGS</small>
-          </div>
-        </div>
       </aside>
       <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar-welcome">
-            <strong>Welcome, {shop.name}!</strong>
-            <div className="breadcrumb">
-              我的工作室 <span>·</span> <b>{tabBreadcrumbLabels[tab]}</b>{' '}
-              <span>·</span> <i>即時掌握你的工作室預約與美好日常</i>
-            </div>
-          </div>
-          <div className="topbar-right">
-            <span className="sync">
-              <span className="green-dot" />
-              {error ? '連線中斷' : '雲端已同步'}
-            </span>
-            <button
-              type="button"
-              className="circle-icon-btn"
-              onClick={copyLink}
-              title="複製預約連結"
-              aria-label="複製預約連結"
-            >
-              <Copy size={16} />
-            </button>
-            <a
-              className="circle-icon-btn"
-              href={'/book/' + shop.id}
-              target="_blank"
-              rel="noreferrer"
-              title="開啟客人預約頁"
-              aria-label="開啟客人預約頁"
-            >
-              <ExternalLink size={16} />
-            </a>
-            <button
-              type="button"
-              className="circle-icon-btn has-dot"
-              onClick={() => {
-                setRequestFilter('pending');
-                setTab('requests');
-              }}
-              title="查看待確認預約"
-              aria-label="查看待確認預約"
-            >
-              <Bell size={16} />
-            </button>
-            <div className="studio-badge">
-              <span className="avatar">{shop.name.slice(0, 1)}</span>
-              <div>
-                <b>{shop.name}</b>
-                <small>獨立工作室</small>
-              </div>
-            </div>
-          </div>
-        </header>
         <main className="workspace">
           <div className="page-heading">
             <div>
@@ -1416,46 +1352,11 @@ export default function Studio({
               <h1>{tabHeadings[tab]}</h1>
               <p>{tabDescriptions[tab]}</p>
             </div>
-            <div className="heading-actions">
-              <div
-                className="search-pill"
-                onClick={() => setTab('requests')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setTab('requests');
-                }}
-              >
-                <span>
-                  {monthLabel(month)} · 共 {slots.length} 個時段紀錄
-                </span>
-                <Search size={15} />
+            <div className="studio-badge">
+              <span className="avatar">{shop.name.slice(0, 1)}</span>
+              <div>
+                <b>{shop.name}</b>
               </div>
-              {tab === 'calendar' ? (
-                <>
-                  <button type="button" className="btn" onClick={copyLink}>
-                    <Link2 size={16} />
-                    複製預約連結
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => setModal(true)}
-                  >
-                    <Plus size={17} />
-                    新增時段
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setTab('calendar')}
-                >
-                  <SlidersHorizontal size={15} />
-                  返回月曆
-                </button>
-              )}
             </div>
           </div>
 
@@ -1592,12 +1493,6 @@ export default function Studio({
                     selected={selected}
                     onSelect={setSelected}
                   />
-                  <div className="calendar-footer">
-                    <span>
-                      <Clock3 size={13} /> 台北時間 GMT+8
-                    </span>
-                    <span>點選日期，管理當日時段</span>
-                  </div>
                 </section>
 
                 <aside className="card day-panel">
@@ -1925,11 +1820,6 @@ export default function Studio({
               </section>
             </div>
           )}
-
-          <div className="workspace-footer">
-            <span>GOODTIME，讓經營多一點從容。</span>
-            <span>GOODTIME · BOOKING STUDIO</span>
-          </div>
         </main>
       </div>
 
