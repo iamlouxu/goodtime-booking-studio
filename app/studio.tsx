@@ -126,32 +126,32 @@ const DEFAULT_THEME: ThemeColors = {
 
 const THEME_PRESETS: { name: string; subtitle: string; colors: ThemeColors }[] = [
   {
-    name: '松綠薔薇（預設）',
+    name: '松綠霧粉（預設）',
     subtitle: '復古俱樂部松綠 × 嫩粉紅',
     colors: { primary: '#1f4d3a', accent: '#f2bac9', bg: '#faf6ee' },
   },
   {
-    name: '濃縮拿鐵',
+    name: '深棕暖沙',
     subtitle: '韓系溫柔可可 × 燕麥奶杏',
     colors: { primary: '#523a28', accent: '#e8c5b0', bg: '#fbf7f2' },
   },
   {
-    name: '午夜奶油',
+    name: '午夜柔金',
     subtitle: '摩登皇家藍 × 奶油鵝黃',
     colors: { primary: '#1e325c', accent: '#f3d97d', bg: '#f8f7f2' },
   },
   {
-    name: '勃艮第玫瑰',
+    name: '酒紅煙粉',
     subtitle: '法式酒紅 × 乾燥玫瑰粉',
     colors: { primary: '#5e2129', accent: '#f2c2cb', bg: '#faf5f5' },
   },
   {
-    name: '宇治焙茶',
+    name: '苔綠淺杏',
     subtitle: '日系抹茶綠 × 暖杏奶茶',
     colors: { primary: '#38523f', accent: '#e6cca5', bg: '#f9f6ef' },
   },
   {
-    name: '暮光紫羅蘭',
+    name: '暮色霧紫',
     subtitle: '優雅深梅紫 × 薰衣草粉',
     colors: { primary: '#3b2854', accent: '#dec4f2', bg: '#f9f6fc' },
   },
@@ -547,7 +547,9 @@ function Welcome() {
               <h1>
                 把時間留給美好，
                 <br />
-                把預約交給<span>GOODTIME</span>！
+                <span className="welcome-h1-nowrap">
+                  把預約交給<span className="welcome-brand-pill">GOODTIME</span>
+                </span>
               </h1>
               <p>
                 從客人的下一次預約，到你的下一篇貼文
@@ -1420,7 +1422,6 @@ export default function Studio({
                   </strong>
                   <div className="stat-col-right">
                     <em className="stat-badge green">已確認</em>
-                    <p>本月累計</p>
                   </div>
                 </div>
                 <button
@@ -1447,7 +1448,6 @@ export default function Studio({
                     <em className="stat-badge pink">
                       {pending.length ? `+${pending.length} 待辦` : '0 待辦'}
                     </em>
-                    <p>點擊處理</p>
                   </div>
                 </button>
                 <div className="stat-card">
@@ -1465,7 +1465,6 @@ export default function Studio({
                   </strong>
                   <div className="stat-col-right">
                     <em className="stat-badge green">開放中</em>
-                    <p>即時同步</p>
                   </div>
                 </div>
                 <button
@@ -1540,14 +1539,7 @@ export default function Studio({
                 <aside className="card day-panel">
                   <div className="day-panel-title">
                     <span className="eyebrow">YOUR DAILY SCHEDULE</span>
-                    <h2>
-                      {Number(selected.slice(5, 7))} 月{' '}
-                      {Number(selected.slice(8))} 日{' '}
-                      <small>
-                        星期
-                        {weekdays[new Date(selected + 'T12:00:00').getDay()]}
-                      </small>
-                    </h2>
+                    <h2>{selected.replace(/-/g, ' / ')}</h2>
                     <p>
                       {selectedSlots.length} 個時段 ·{' '}
                       {
@@ -2211,7 +2203,7 @@ function ThemeStudioCard({
           </div>
 
           <div className="derived-preview-box">
-            <small>系統自動衍生色階預覽（全站即時連動）</small>
+            <small>配色預覽</small>
             <div className="derived-chips">
               <span
                 style={{
@@ -2273,7 +2265,7 @@ function ThemeStudioCard({
               onClick={() => applyWholeTheme(DEFAULT_THEME)}
             >
               <RotateCcw size={15} />
-              重置為預設（松綠薔薇）
+              重置為預設（松綠霧粉）
             </button>
           </div>
         </div>
@@ -2324,7 +2316,10 @@ function ThemeStudioCard({
               <div
                 className="blp-hero-stripes"
                 style={{
-                  background: `repeating-linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                  backgroundColor: derived['--pink'],
+                  backgroundImage: `linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                  backgroundSize: '36px 100%',
+                  backgroundPosition: 'calc(50% - 9px) top',
                 }}
               >
                 <div
@@ -2706,6 +2701,20 @@ function Poster({
   const [posX, setPosX] = useState(50);
   const [posY, setPosY] = useState(50);
   const [tone, setTone] = useState('cream');
+  const [topEyebrow, setTopEyebrow] = useState(
+    'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
+  );
+  const [showTopEyebrow, setShowTopEyebrow] = useState(true);
+  const [studioTitle, setStudioTitle] = useState(shop.name);
+  const [showStudioTitle, setShowStudioTitle] = useState(true);
+  const [footerHeadline, setFooterHeadline] = useState(
+    '為喜歡的自己，留一點時間。',
+  );
+  const [showFooterHeadline, setShowFooterHeadline] = useState(true);
+  const [footerSubtext, setFooterSubtext] = useState(
+    '最新空檔請至工作室專屬連結查看・預約需經店家確認',
+  );
+  const [showFooterSubtext, setShowFooterSubtext] = useState(true);
 
   const now = twNow();
   const available = slots.filter(
@@ -2761,28 +2770,29 @@ function Poster({
 
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
-    ctx.font = '600 20px sans-serif';
-    ctx.fillText(
-      'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
-      540,
-      105,
-    );
-
-    ctx.font = '600 38px serif';
-    let title = shop.name;
-    while (ctx.measureText(title).width > 860 && title.length > 1) {
-      title = title.slice(0, -2) + '…';
+    const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
+    if (hasTopEyebrow) {
+      ctx.font = '600 20px sans-serif';
+      ctx.fillText(topEyebrow.trim(), 540, 105);
     }
-    ctx.fillText(title, 540, 165);
+
+    if (showStudioTitle && studioTitle.trim().length > 0) {
+      ctx.font = '600 38px serif';
+      let title = studioTitle.trim();
+      while (ctx.measureText(title).width > 860 && title.length > 1) {
+        title = title.slice(0, -2) + '…';
+      }
+      ctx.fillText(title, 540, hasTopEyebrow ? 165 : 135);
+    }
 
     ctx.font = 'italic 96px Georgia, serif';
     ctx.fillStyle = accent;
     ctx.fillText(month.slice(5), 540, 265);
 
     ctx.fillStyle = ink;
-    ctx.font = '500 23px sans-serif';
+    ctx.font = '500 22px sans-serif';
     ctx.fillText(
-      `${month.slice(0, 4)}  ·  ${Number(month.slice(5))} 月可預約時段`,
+      `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
       315,
     );
@@ -2836,14 +2846,43 @@ function Poster({
 
     ctx.textAlign = 'center';
     ctx.fillStyle = ink;
-    ctx.font = '600 24px serif';
-    ctx.fillText('為喜歡的自己，留一點時間。', 540, 1158);
-    ctx.font = '19px sans-serif';
-    ctx.fillText('最新空檔請至工作室專屬連結查看・預約需經店家確認', 540, 1204);
-    ctx.font = '600 15px sans-serif';
-    ctx.fillStyle = accent;
-    ctx.fillText(`更新於 ${dateNow()}  ·  GOODTIME`, 540, 1260);
-  }, [photo, opacity, posX, posY, tone, month, slots, shop.name, theme]);
+    const hasFooterHeadline =
+      showFooterHeadline && footerHeadline.trim().length > 0;
+    if (hasFooterHeadline) {
+      ctx.font = '600 24px serif';
+      ctx.fillText(footerHeadline.trim(), 540, 1158);
+    }
+    if (showFooterSubtext && footerSubtext.trim().length > 0) {
+      ctx.font = '19px sans-serif';
+      ctx.fillText(footerSubtext.trim(), 540, hasFooterHeadline ? 1204 : 1172);
+    }
+
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.42;
+    ctx.font = '500 14px sans-serif';
+    ctx.fillText('使用 Good Time 製圖', 1002, 1272);
+    ctx.restore();
+  }, [
+    photo,
+    opacity,
+    posX,
+    posY,
+    tone,
+    month,
+    slots,
+    shop.name,
+    theme,
+    topEyebrow,
+    showTopEyebrow,
+    studioTitle,
+    showStudioTitle,
+    footerHeadline,
+    showFooterHeadline,
+    footerSubtext,
+    showFooterSubtext,
+  ]);
 
   async function upload(file?: File) {
     if (!file) return;
@@ -2956,6 +2995,89 @@ function Poster({
             onChange={(e) => setOpacity(+e.target.value)}
           />
         </label>
+        <label>04 · 圖片文字與顯示</label>
+        <div className="poster-text-fields">
+          <div className="poster-text-item">
+            <div className="poster-text-head">
+              <span>上方英文標語</span>
+              <label className="poster-toggle">
+                <input
+                  type="checkbox"
+                  checked={showTopEyebrow}
+                  onChange={(e) => setShowTopEyebrow(e.target.checked)}
+                />
+                顯示
+              </label>
+            </div>
+            <input
+              type="text"
+              value={topEyebrow}
+              disabled={!showTopEyebrow}
+              onChange={(e) => setTopEyebrow(e.target.value)}
+              placeholder="輸入上方英文標語"
+            />
+          </div>
+          <div className="poster-text-item">
+            <div className="poster-text-head">
+              <span>工作室名稱</span>
+              <label className="poster-toggle">
+                <input
+                  type="checkbox"
+                  checked={showStudioTitle}
+                  onChange={(e) => setShowStudioTitle(e.target.checked)}
+                />
+                顯示
+              </label>
+            </div>
+            <input
+              type="text"
+              value={studioTitle}
+              disabled={!showStudioTitle}
+              onChange={(e) => setStudioTitle(e.target.value)}
+              placeholder="輸入工作室名稱"
+            />
+          </div>
+          <div className="poster-text-item">
+            <div className="poster-text-head">
+              <span>底部主標語</span>
+              <label className="poster-toggle">
+                <input
+                  type="checkbox"
+                  checked={showFooterHeadline}
+                  onChange={(e) => setShowFooterHeadline(e.target.checked)}
+                />
+                顯示
+              </label>
+            </div>
+            <input
+              type="text"
+              value={footerHeadline}
+              disabled={!showFooterHeadline}
+              onChange={(e) => setFooterHeadline(e.target.value)}
+              placeholder="輸入底部主標語"
+            />
+          </div>
+          <div className="poster-text-item">
+            <div className="poster-text-head">
+              <span>底部說明文字</span>
+              <label className="poster-toggle">
+                <input
+                  type="checkbox"
+                  checked={showFooterSubtext}
+                  onChange={(e) => setShowFooterSubtext(e.target.checked)}
+                />
+                顯示
+              </label>
+            </div>
+            <input
+              type="text"
+              value={footerSubtext}
+              disabled={!showFooterSubtext}
+              onChange={(e) => setFooterSubtext(e.target.value)}
+              placeholder="輸入底部說明文字"
+            />
+          </div>
+        </div>
         <button type="button" className="btn primary" onClick={download}>
           <Download size={17} />
           下載 IG 貼文圖片

@@ -53,7 +53,9 @@ export default function LoginForm() {
             <h1>
               把時間留給美好，
               <br />
-              把預約交給<span>GOODTIME</span>！
+              <span className="welcome-h1-nowrap">
+                把預約交給<span className="welcome-brand-pill">GOODTIME</span>
+              </span>
             </h1>
           </div>
         </div>
