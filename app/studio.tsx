@@ -126,32 +126,32 @@ const DEFAULT_THEME: ThemeColors = {
 
 const THEME_PRESETS: { name: string; subtitle: string; colors: ThemeColors }[] = [
   {
-    name: '松綠薔薇（預設）',
+    name: '松綠霧粉（預設）',
     subtitle: '復古俱樂部松綠 × 嫩粉紅',
     colors: { primary: '#1f4d3a', accent: '#f2bac9', bg: '#faf6ee' },
   },
   {
-    name: '濃縮拿鐵',
+    name: '深棕暖沙',
     subtitle: '韓系溫柔可可 × 燕麥奶杏',
     colors: { primary: '#523a28', accent: '#e8c5b0', bg: '#fbf7f2' },
   },
   {
-    name: '午夜奶油',
+    name: '午夜柔金',
     subtitle: '摩登皇家藍 × 奶油鵝黃',
     colors: { primary: '#1e325c', accent: '#f3d97d', bg: '#f8f7f2' },
   },
   {
-    name: '勃艮第玫瑰',
+    name: '酒紅煙粉',
     subtitle: '法式酒紅 × 乾燥玫瑰粉',
     colors: { primary: '#5e2129', accent: '#f2c2cb', bg: '#faf5f5' },
   },
   {
-    name: '宇治焙茶',
+    name: '苔綠淺杏',
     subtitle: '日系抹茶綠 × 暖杏奶茶',
     colors: { primary: '#38523f', accent: '#e6cca5', bg: '#f9f6ef' },
   },
   {
-    name: '暮光紫羅蘭',
+    name: '暮色霧紫',
     subtitle: '優雅深梅紫 × 薰衣草粉',
     colors: { primary: '#3b2854', accent: '#dec4f2', bg: '#f9f6fc' },
   },
@@ -547,7 +547,9 @@ function Welcome() {
               <h1>
                 把時間留給美好，
                 <br />
-                把預約交給<span>GOODTIME</span>！
+                <span className="welcome-h1-nowrap">
+                  把預約交給<span className="welcome-brand-pill">GOODTIME</span>
+                </span>
               </h1>
               <p>
                 從客人的下一次預約，到你的下一篇貼文
@@ -1420,7 +1422,6 @@ export default function Studio({
                   </strong>
                   <div className="stat-col-right">
                     <em className="stat-badge green">已確認</em>
-                    <p>本月累計</p>
                   </div>
                 </div>
                 <button
@@ -1447,7 +1448,6 @@ export default function Studio({
                     <em className="stat-badge pink">
                       {pending.length ? `+${pending.length} 待辦` : '0 待辦'}
                     </em>
-                    <p>點擊處理</p>
                   </div>
                 </button>
                 <div className="stat-card">
@@ -1465,7 +1465,6 @@ export default function Studio({
                   </strong>
                   <div className="stat-col-right">
                     <em className="stat-badge green">開放中</em>
-                    <p>即時同步</p>
                   </div>
                 </div>
                 <button
@@ -1540,14 +1539,7 @@ export default function Studio({
                 <aside className="card day-panel">
                   <div className="day-panel-title">
                     <span className="eyebrow">YOUR DAILY SCHEDULE</span>
-                    <h2>
-                      {Number(selected.slice(5, 7))} 月{' '}
-                      {Number(selected.slice(8))} 日{' '}
-                      <small>
-                        星期
-                        {weekdays[new Date(selected + 'T12:00:00').getDay()]}
-                      </small>
-                    </h2>
+                    <h2>{selected.replace(/-/g, ' / ')}</h2>
                     <p>
                       {selectedSlots.length} 個時段 ·{' '}
                       {
@@ -2211,7 +2203,7 @@ function ThemeStudioCard({
           </div>
 
           <div className="derived-preview-box">
-            <small>系統自動衍生色階預覽（全站即時連動）</small>
+            <small>配色預覽</small>
             <div className="derived-chips">
               <span
                 style={{
@@ -2273,7 +2265,7 @@ function ThemeStudioCard({
               onClick={() => applyWholeTheme(DEFAULT_THEME)}
             >
               <RotateCcw size={15} />
-              重置為預設（松綠薔薇）
+              重置為預設（松綠霧粉）
             </button>
           </div>
         </div>
@@ -2324,7 +2316,10 @@ function ThemeStudioCard({
               <div
                 className="blp-hero-stripes"
                 style={{
-                  background: `repeating-linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                  backgroundColor: derived['--pink'],
+                  backgroundImage: `linear-gradient(90deg, ${derived['--green']} 0px, ${derived['--green']} 18px, ${derived['--pink']} 18px, ${derived['--pink']} 36px)`,
+                  backgroundSize: '36px 100%',
+                  backgroundPosition: 'calc(50% - 9px) top',
                 }}
               >
                 <div
@@ -2685,6 +2680,55 @@ function Modal({
   );
 }
 
+type PosterStepKey = 'size' | 'month' | 'photo' | 'tone' | 'text';
+
+const POSTER_STEPS: { key: PosterStepKey; num: string; label: string }[] = [
+  { key: 'size', num: '01', label: '尺寸' },
+  { key: 'month', num: '02', label: '月份' },
+  { key: 'photo', num: '03', label: '照片' },
+  { key: 'tone', num: '04', label: '配色' },
+  { key: 'text', num: '05', label: '文字' },
+];
+
+type PosterFormatKey = 'square' | 'portrait' | 'story';
+
+const POSTER_FORMATS: Record<
+  PosterFormatKey,
+  {
+    label: string;
+    ratio: string;
+    width: number;
+    height: number;
+    badge: string;
+    exportNote: string;
+  }
+> = {
+  square: {
+    label: '方形貼文',
+    ratio: '1:1',
+    width: 1080,
+    height: 1080,
+    badge: 'INSTAGRAM POST · 1:1',
+    exportNote: 'PNG · 1080 × 1080 px · 1:1 方形',
+  },
+  portrait: {
+    label: '直式貼文',
+    ratio: '4:5',
+    width: 1080,
+    height: 1350,
+    badge: 'INSTAGRAM POST · 4:5',
+    exportNote: 'PNG · 1080 × 1350 px · 4:5 直式',
+  },
+  story: {
+    label: '限時動態',
+    ratio: '9:16',
+    width: 1080,
+    height: 1920,
+    badge: 'INSTAGRAM STORY · 9:16',
+    exportNote: 'PNG · 1080 × 1920 px · 9:16 限動',
+  },
+};
+
 function Poster({
   shop,
   month,
@@ -2701,22 +2745,51 @@ function Poster({
   notify: (s: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [mobileStep, setMobileStep] = useState<PosterStepKey>('size');
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPosX: number;
+    startPosY: number;
+  } | null>(null);
+  const [format, setFormat] = useState<PosterFormatKey>('portrait');
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [opacity, setOpacity] = useState(84);
   const [posX, setPosX] = useState(50);
   const [posY, setPosY] = useState(50);
   const [tone, setTone] = useState('cream');
+  const [topEyebrow, setTopEyebrow] = useState(
+    'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
+  );
+  const [showTopEyebrow, setShowTopEyebrow] = useState(true);
+  const [studioTitle, setStudioTitle] = useState(shop.name);
+  const [showStudioTitle, setShowStudioTitle] = useState(true);
+  const [footerHeadline, setFooterHeadline] = useState(
+    '為喜歡的自己，留一點時間。',
+  );
+  const [showFooterHeadline, setShowFooterHeadline] = useState(true);
+  const [footerSubtext, setFooterSubtext] = useState(
+    '最新空檔請至工作室專屬連結查看・預約需經店家確認',
+  );
+  const [showFooterSubtext, setShowFooterSubtext] = useState(true);
 
   const now = twNow();
   const available = slots.filter(
     (s) => s.status === 'open' && s.date + 'T' + s.time > now,
   );
 
+  const activeFormat = POSTER_FORMATS[format];
+
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
+
+    const W = activeFormat.width;
+    const H = activeFormat.height;
 
     const currentNow = twNow();
     const openSlots = slots.filter(
@@ -2731,14 +2804,14 @@ function Poster({
     const [ar, ag, ab] = hexToRgb(theme.accent);
 
     ctx.fillStyle = dark ? theme.primary : theme.bg;
-    ctx.fillRect(0, 0, 1080, 1350);
+    ctx.fillRect(0, 0, W, H);
 
     if (photo) {
-      const scale = Math.max(1080 / photo.width, 1350 / photo.height);
+      const scale = Math.max(W / photo.width, H / photo.height);
       ctx.drawImage(
         photo,
-        ((1080 - photo.width * scale) * posX) / 100,
-        ((1350 - photo.height * scale) * posY) / 100,
+        ((W - photo.width * scale) * posX) / 100,
+        ((H - photo.height * scale) * posY) / 100,
         photo.width * scale,
         photo.height * scale,
       );
@@ -2746,7 +2819,7 @@ function Poster({
       ctx.fillStyle = dark ? derived['--green-mid'] : theme.accent;
       for (let i = 0; i < 27; i += 2) {
         ctx.globalAlpha = dark ? 0.22 : 0.28;
-        ctx.fillRect(i * 40, 0, 40, 1350);
+        ctx.fillRect(i * 40, 0, 40, H);
       }
       ctx.globalAlpha = 1;
     }
@@ -2754,52 +2827,129 @@ function Poster({
     ctx.fillStyle = dark
       ? `rgba(${pr},${pg},${pb},${opacity / 100})`
       : `rgba(${br},${bgG},${bb},${opacity / 100})`;
-    ctx.fillRect(42, 42, 996, 1266);
+    ctx.fillRect(42, 42, W - 84, H - 84);
     ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
-    ctx.strokeRect(58, 58, 964, 1234);
+    ctx.strokeRect(58, 58, W - 116, H - 116);
+
+    const layout =
+      format === 'square'
+        ? {
+            eyebrowY: 96,
+            eyebrowFont: 18,
+            titleY: 142,
+            titleYNoEyebrow: 118,
+            titleFont: 34,
+            monthY: 216,
+            monthFont: 74,
+            dateLineY: 256,
+            dateFont: 20,
+            weekdayY: 298,
+            weekdayFont: 19,
+            gridY: 318,
+            gridH: 540,
+            footerHeadlineY: 916,
+            footerHeadlineFont: 22,
+            footerSubtextY: 954,
+            footerSubtextYNoHead: 928,
+            footerSubtextFont: 17,
+            watermarkY: 1006,
+          }
+        : format === 'story'
+          ? {
+              eyebrowY: 185,
+              eyebrowFont: 22,
+              titleY: 255,
+              titleYNoEyebrow: 220,
+              titleFont: 44,
+              monthY: 385,
+              monthFont: 120,
+              dateLineY: 445,
+              dateFont: 24,
+              weekdayY: 520,
+              weekdayFont: 22,
+              gridY: 550,
+              gridH: 980,
+              footerHeadlineY: 1640,
+              footerHeadlineFont: 28,
+              footerSubtextY: 1694,
+              footerSubtextYNoHead: 1656,
+              footerSubtextFont: 21,
+              watermarkY: 1836,
+            }
+          : {
+              eyebrowY: 105,
+              eyebrowFont: 20,
+              titleY: 165,
+              titleYNoEyebrow: 135,
+              titleFont: 38,
+              monthY: 265,
+              monthFont: 96,
+              dateLineY: 315,
+              dateFont: 22,
+              weekdayY: 364,
+              weekdayFont: 21,
+              gridY: 390,
+              gridH: 700,
+              footerHeadlineY: 1158,
+              footerHeadlineFont: 24,
+              footerSubtextY: 1204,
+              footerSubtextYNoHead: 1172,
+              footerSubtextFont: 19,
+              watermarkY: 1272,
+            };
 
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
-    ctx.font = '600 20px sans-serif';
-    ctx.fillText(
-      'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
-      540,
-      105,
-    );
-
-    ctx.font = '600 38px serif';
-    let title = shop.name;
-    while (ctx.measureText(title).width > 860 && title.length > 1) {
-      title = title.slice(0, -2) + '…';
+    const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
+    if (hasTopEyebrow) {
+      ctx.font = `600 ${layout.eyebrowFont}px sans-serif`;
+      ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
-    ctx.fillText(title, 540, 165);
 
-    ctx.font = 'italic 96px Georgia, serif';
+    if (showStudioTitle && studioTitle.trim().length > 0) {
+      ctx.font = `600 ${layout.titleFont}px serif`;
+      let title = studioTitle.trim();
+      while (ctx.measureText(title).width > 860 && title.length > 1) {
+        title = title.slice(0, -2) + '…';
+      }
+      ctx.fillText(
+        title,
+        540,
+        hasTopEyebrow ? layout.titleY : layout.titleYNoEyebrow,
+      );
+    }
+
+    ctx.font = `italic ${layout.monthFont}px Georgia, serif`;
     ctx.fillStyle = accent;
-    ctx.fillText(month.slice(5), 540, 265);
+    ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = '500 23px sans-serif';
+    ctx.font = `500 ${layout.dateFont}px sans-serif`;
     ctx.fillText(
-      `${month.slice(0, 4)}  ·  ${Number(month.slice(5))} 月可預約時段`,
+      `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
-      315,
+      layout.dateLineY,
     );
 
     const cells = days(month);
     const rows = cells.length / 7;
     const x = 84;
-    const y = 390;
+    const y = layout.gridY;
     const w = 912 / 7;
-    const h = 700 / rows;
+    const h = layout.gridH / rows;
 
-    ctx.font = '600 21px sans-serif';
-    weekdays.forEach((v, i) => ctx.fillText(v, x + w * (i + 0.5), 364));
+    ctx.font = `600 ${layout.weekdayFont}px sans-serif`;
+    weekdays.forEach((v, i) =>
+      ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
+    );
     ctx.strokeStyle = dark
       ? `rgba(${ar},${ag},${ab},.32)`
       : `rgba(${pr},${pg},${pb},.2)`;
     ctx.lineWidth = 1.5;
+
+    const dateLabelOffset = h < 115 ? 24 : 28;
+    const slotStartOffset = h < 115 ? 44 : 52;
 
     cells.forEach((date, i) => {
       const cx = x + (i % 7) * w;
@@ -2808,26 +2958,44 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = '600 22px Georgia,serif';
-      ctx.fillText(String(Number(date.slice(8))), cx + 12, cy + 28);
+      ctx.font = `600 ${h < 115 ? 19 : 22}px Georgia,serif`;
+      ctx.fillText(
+        String(Number(date.slice(8))),
+        cx + 12,
+        cy + dateLabelOffset,
+      );
       const a = openSlots.filter((s) => s.date === date);
       if (a.length) {
         const cols = a.length > 12 ? 3 : 2;
         const lines = Math.ceil(a.length / cols);
-        const font = a.length > 12 ? 13 : 18;
-        const lineH = Math.min(25, (h - 45) / Math.max(lines, 1));
+        const font =
+          h < 115
+            ? a.length > 9
+              ? 12
+              : 15
+            : h > 155
+              ? a.length > 12
+                ? 15
+                : 20
+              : a.length > 12
+                ? 13
+                : 18;
+        const lineH = Math.min(
+          h > 155 ? 30 : 25,
+          (h - slotStartOffset + 6) / Math.max(lines, 1),
+        );
         ctx.font = `600 ${font}px sans-serif`;
         ctx.textAlign = 'center';
         a.forEach((s, j) =>
           ctx.fillText(
             s.time,
             cx + (w / cols) * ((j % cols) + 0.5),
-            cy + 52 + Math.floor(j / cols) * lineH,
+            cy + slotStartOffset + Math.floor(j / cols) * lineH,
           ),
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = '17px sans-serif';
+        ctx.font = `${h < 115 ? 15 : 17}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -2836,14 +3004,51 @@ function Poster({
 
     ctx.textAlign = 'center';
     ctx.fillStyle = ink;
-    ctx.font = '600 24px serif';
-    ctx.fillText('為喜歡的自己，留一點時間。', 540, 1158);
-    ctx.font = '19px sans-serif';
-    ctx.fillText('最新空檔請至工作室專屬連結查看・預約需經店家確認', 540, 1204);
-    ctx.font = '600 15px sans-serif';
-    ctx.fillStyle = accent;
-    ctx.fillText(`更新於 ${dateNow()}  ·  GOODTIME`, 540, 1260);
-  }, [photo, opacity, posX, posY, tone, month, slots, shop.name, theme]);
+    const hasFooterHeadline =
+      showFooterHeadline && footerHeadline.trim().length > 0;
+    if (hasFooterHeadline) {
+      ctx.font = `600 ${layout.footerHeadlineFont}px serif`;
+      ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
+    }
+    if (showFooterSubtext && footerSubtext.trim().length > 0) {
+      ctx.font = `${layout.footerSubtextFont}px sans-serif`;
+      ctx.fillText(
+        footerSubtext.trim(),
+        540,
+        hasFooterHeadline
+          ? layout.footerSubtextY
+          : layout.footerSubtextYNoHead,
+      );
+    }
+
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.42;
+    ctx.font = '500 14px sans-serif';
+    ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
+    ctx.restore();
+  }, [
+    format,
+    activeFormat,
+    photo,
+    opacity,
+    posX,
+    posY,
+    tone,
+    month,
+    slots,
+    shop.name,
+    theme,
+    topEyebrow,
+    showTopEyebrow,
+    studioTitle,
+    showStudioTitle,
+    footerHeadline,
+    showFooterHeadline,
+    footerSubtext,
+    showFooterSubtext,
+  ]);
 
   async function upload(file?: File) {
     if (!file) return;
@@ -2860,6 +3065,55 @@ function Poster({
       URL.revokeObjectURL(url);
     };
     img.src = url;
+  }
+
+  function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!photo) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPosX: posX,
+      startPosY: posY,
+    };
+  }
+
+  function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const drag = dragRef.current;
+    const c = canvas.current;
+    if (!drag || !photo || !c || drag.pointerId !== e.pointerId) return;
+    const rect = c.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const scale = Math.max(
+      activeFormat.width / photo.width,
+      activeFormat.height / photo.height,
+    );
+    const overflowX = activeFormat.width - photo.width * scale;
+    const overflowY = activeFormat.height - photo.height * scale;
+    const canvasDx =
+      ((e.clientX - drag.startX) / rect.width) * activeFormat.width;
+    const canvasDy =
+      ((e.clientY - drag.startY) / rect.height) * activeFormat.height;
+
+    if (overflowX < -1) {
+      setPosX(
+        Math.round(clamp(drag.startPosX + (canvasDx / overflowX) * 100, 0, 100)),
+      );
+    }
+    if (overflowY < -1) {
+      setPosY(
+        Math.round(clamp(drag.startPosY + (canvasDy / overflowY) * 100, 0, 100)),
+      );
+    }
+  }
+
+  function endCanvasDrag(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (dragRef.current?.pointerId === e.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
   }
 
   function download() {
@@ -2880,87 +3134,233 @@ function Poster({
       <section className="card poster-controls">
         <span className="eyebrow">MAKE IT YOURS</span>
         <h2>設計你的時刻表</h2>
-        <label>01 · 選擇月份</label>
-        <MonthSwitch month={month} setMonth={setMonth} />
-        <p className="poster-count">
-          本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
-        </p>
-        <label>02 · 放入喜歡的背景照片</label>
-        <label className="upload">
-          <Upload size={24} />
-          <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
-          <span>JPG、PNG、WebP · 最大 15 MB</span>
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(e) => void upload(e.target.files?.[0])}
-          />
-        </label>
-        {photo && (
-          <>
+        <div className="poster-mobile-tabs" role="tablist" aria-label="製圖步驟">
+          {POSTER_STEPS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              role="tab"
+              aria-selected={mobileStep === s.key}
+              className={mobileStep === s.key ? 'active' : ''}
+              onClick={() => setMobileStep(s.key)}
+            >
+              <em>{s.num}</em>
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'size'}>
+          <label>01 · 選擇圖片尺寸</label>
+          <div className="poster-format-options">
+            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
+              const item = POSTER_FORMATS[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={format === key ? 'active' : ''}
+                  onClick={() => setFormat(key)}
+                >
+                  <b>{item.ratio}</b>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'month'}>
+          <label>02 · 選擇月份</label>
+          <MonthSwitch month={month} setMonth={setMonth} />
+          <p className="poster-count">
+            本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
+          </p>
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'photo'}>
+          <label>03 · 放入喜歡的背景照片</label>
+          <label className="upload">
+            <Upload size={24} />
+            <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
+            <span>JPG、PNG、WebP · 最大 15 MB</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => void upload(e.target.files?.[0])}
+            />
+          </label>
+          {photo && (
+            <>
+              <div className="poster-photo-actions">
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => {
+                    setPosX(50);
+                    setPosY(50);
+                  }}
+                >
+                  重設置中
+                </button>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => setPhoto(null)}
+                >
+                  移除照片
+                </button>
+              </div>
+              <p className="poster-drag-tip">
+                可直接用手指或滑鼠在預覽圖上拖曳照片位置
+              </p>
+              <label>
+                左右位置{' '}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={posX}
+                  onChange={(e) => setPosX(+e.target.value)}
+                />
+              </label>
+              <label>
+                上下位置{' '}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={posY}
+                  onChange={(e) => setPosY(+e.target.value)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'tone'}>
+          <label>04 · 配色與背景明暗</label>
+          <div className="tone-options">
             <button
               type="button"
-              className="text-btn"
-              onClick={() => setPhoto(null)}
+              onClick={() => setTone('cream')}
+              className={tone === 'cream' ? 'active' : ''}
             >
-              移除照片
+              <i />
+              淺底奶油
             </button>
-            <label>
-              左右位置{' '}
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={posX}
-                onChange={(e) => setPosX(+e.target.value)}
-              />
-            </label>
-            <label>
-              上下位置{' '}
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={posY}
-                onChange={(e) => setPosY(+e.target.value)}
-              />
-            </label>
-          </>
-        )}
-        <label>03 · 配色與背景明暗</label>
-        <div className="tone-options">
-          <button
-            type="button"
-            onClick={() => setTone('cream')}
-            className={tone === 'cream' ? 'active' : ''}
-          >
-            <i />
-            淺底奶油
-          </button>
-          <button
-            type="button"
-            onClick={() => setTone('cocoa')}
-            className={tone === 'cocoa' ? 'active' : ''}
-          >
-            <i />
-            深底主題
-          </button>
+            <button
+              type="button"
+              onClick={() => setTone('cocoa')}
+              className={tone === 'cocoa' ? 'active' : ''}
+            >
+              <i />
+              深底主題
+            </button>
+          </div>
+          <label className="range-label">
+            文字底色遮罩 <span>{opacity}%</span>
+            <input
+              type="range"
+              min="30"
+              max="95"
+              value={opacity}
+              onChange={(e) => setOpacity(+e.target.value)}
+            />
+          </label>
         </div>
-        <label className="range-label">
-          文字底色遮罩 <span>{opacity}%</span>
-          <input
-            type="range"
-            min="30"
-            max="95"
-            value={opacity}
-            onChange={(e) => setOpacity(+e.target.value)}
-          />
-        </label>
+
+        <div className="poster-step" data-active={mobileStep === 'text'}>
+          <label>05 · 圖片文字與顯示</label>
+          <div className="poster-text-fields">
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>上方英文標語</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showTopEyebrow}
+                    onChange={(e) => setShowTopEyebrow(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={topEyebrow}
+                disabled={!showTopEyebrow}
+                onChange={(e) => setTopEyebrow(e.target.value)}
+                placeholder="輸入上方英文標語"
+              />
+            </div>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>工作室名稱</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showStudioTitle}
+                    onChange={(e) => setShowStudioTitle(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={studioTitle}
+                disabled={!showStudioTitle}
+                onChange={(e) => setStudioTitle(e.target.value)}
+                placeholder="輸入工作室名稱"
+              />
+            </div>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>底部主標語</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showFooterHeadline}
+                    onChange={(e) => setShowFooterHeadline(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={footerHeadline}
+                disabled={!showFooterHeadline}
+                onChange={(e) => setFooterHeadline(e.target.value)}
+                placeholder="輸入底部主標語"
+              />
+            </div>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>底部說明文字</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showFooterSubtext}
+                    onChange={(e) => setShowFooterSubtext(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={footerSubtext}
+                disabled={!showFooterSubtext}
+                onChange={(e) => setFooterSubtext(e.target.value)}
+                placeholder="輸入底部說明文字"
+              />
+            </div>
+          </div>
+        </div>
+
         <button type="button" className="btn primary" onClick={download}>
           <Download size={17} />
           下載 IG 貼文圖片
         </button>
-        <small className="export-note">PNG · 1080 × 1350 px · 4:5 直式</small>
+        <small className="export-note">{activeFormat.exportNote}</small>
         <div className="panel-note">
           <CircleHelp size={17} />
           <p>
@@ -2974,12 +3374,23 @@ function Poster({
             <span className="green-dot" />
             即時預覽
           </span>
-          <small>INSTAGRAM POST · 4:5</small>
+          <div className="preview-heading-right">
+            {photo && <span className="poster-drag-badge">可拖曳照片</span>}
+            <small>{activeFormat.badge}</small>
+          </div>
         </div>
         <canvas
           ref={canvas}
-          width={1080}
-          height={1350}
+          width={activeFormat.width}
+          height={activeFormat.height}
+          style={{
+            touchAction: photo ? 'none' : 'auto',
+            cursor: photo ? (dragging ? 'grabbing' : 'grab') : 'default',
+          }}
+          onPointerDown={onCanvasPointerDown}
+          onPointerMove={onCanvasPointerMove}
+          onPointerUp={endCanvasDrag}
+          onPointerCancel={endCanvasDrag}
           aria-label={`${month} 可預約時刻表預覽`}
         />
         <p>讓每一個空檔，都帶著你的風格。</p>
