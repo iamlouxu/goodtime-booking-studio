@@ -2678,6 +2678,39 @@ button.stat-card:hover {
   margin: 8px 0 18px;
 }
 
+.poster-mobile-tabs {
+  display: none;
+}
+
+.poster-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.poster-drag-tip {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+
+.preview-heading-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.poster-drag-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--green);
+  background: var(--pink-soft);
+  border: 1px solid var(--pink);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
 .poster-format-options {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -4076,6 +4109,86 @@ button.stat-card:hover {
     display: flex;
     flex-direction: column;
     align-items: stretch;
+  }
+  .poster-layout {
+    flex-direction: column-reverse;
+    gap: 14px;
+  }
+  .poster-stage {
+    position: sticky;
+    top: 8px;
+    z-index: 15;
+    padding: 12px 14px;
+    border-radius: 16px;
+    box-shadow: var(--shadow-md);
+  }
+  .poster-stage .preview-heading {
+    margin-bottom: 10px;
+    font-size: 11px;
+  }
+  .poster-stage canvas {
+    max-height: min(40vh, 330px);
+  }
+  .poster-stage > p {
+    display: none;
+  }
+  .poster-controls {
+    padding: 16px;
+  }
+  .poster-controls > .eyebrow,
+  .poster-controls > h2 {
+    display: none;
+  }
+  .poster-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .poster-mobile-tabs button {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #ffffff;
+    padding: 7px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    color: var(--muted);
+  }
+  .poster-mobile-tabs button em {
+    font-style: normal;
+    font-size: 10px;
+    font-weight: 700;
+    opacity: 0.75;
+  }
+  .poster-mobile-tabs button span {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .poster-mobile-tabs button.active {
+    border-color: var(--green);
+    background: var(--pink-soft);
+    color: var(--green);
+  }
+  .poster-mobile-tabs button.active em {
+    opacity: 1;
+  }
+  .poster-step {
+    display: none;
+  }
+  .poster-step[data-active='true'] {
+    display: block;
+  }
+  .poster-step > label:first-child {
+    margin-top: 0;
+  }
+  .poster-controls > .btn {
+    margin-top: 16px;
+    position: sticky;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    z-index: 12;
+    box-shadow: 0 8px 20px rgba(22, 38, 31, 0.18);
   }
   .requests-top {
     flex-direction: column;

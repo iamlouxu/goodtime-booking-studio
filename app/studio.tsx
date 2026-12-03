@@ -2680,6 +2680,16 @@ function Modal({
   );
 }
 
+type PosterStepKey = 'size' | 'month' | 'photo' | 'tone' | 'text';
+
+const POSTER_STEPS: { key: PosterStepKey; num: string; label: string }[] = [
+  { key: 'size', num: '01', label: '尺寸' },
+  { key: 'month', num: '02', label: '月份' },
+  { key: 'photo', num: '03', label: '照片' },
+  { key: 'tone', num: '04', label: '配色' },
+  { key: 'text', num: '05', label: '文字' },
+];
+
 type PosterFormatKey = 'square' | 'portrait' | 'story';
 
 const POSTER_FORMATS: Record<
@@ -2735,6 +2745,15 @@ function Poster({
   notify: (s: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [mobileStep, setMobileStep] = useState<PosterStepKey>('size');
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPosX: number;
+    startPosY: number;
+  } | null>(null);
   const [format, setFormat] = useState<PosterFormatKey>('portrait');
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [opacity, setOpacity] = useState(84);
@@ -3048,6 +3067,55 @@ function Poster({
     img.src = url;
   }
 
+  function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!photo) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPosX: posX,
+      startPosY: posY,
+    };
+  }
+
+  function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const drag = dragRef.current;
+    const c = canvas.current;
+    if (!drag || !photo || !c || drag.pointerId !== e.pointerId) return;
+    const rect = c.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const scale = Math.max(
+      activeFormat.width / photo.width,
+      activeFormat.height / photo.height,
+    );
+    const overflowX = activeFormat.width - photo.width * scale;
+    const overflowY = activeFormat.height - photo.height * scale;
+    const canvasDx =
+      ((e.clientX - drag.startX) / rect.width) * activeFormat.width;
+    const canvasDy =
+      ((e.clientY - drag.startY) / rect.height) * activeFormat.height;
+
+    if (overflowX < -1) {
+      setPosX(
+        Math.round(clamp(drag.startPosX + (canvasDx / overflowX) * 100, 0, 100)),
+      );
+    }
+    if (overflowY < -1) {
+      setPosY(
+        Math.round(clamp(drag.startPosY + (canvasDy / overflowY) * 100, 0, 100)),
+      );
+    }
+  }
+
+  function endCanvasDrag(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (dragRef.current?.pointerId === e.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
+  }
+
   function download() {
     canvas.current?.toBlob((blob) => {
       if (!blob) return notify('圖片產生失敗，請重試');
@@ -3066,182 +3134,228 @@ function Poster({
       <section className="card poster-controls">
         <span className="eyebrow">MAKE IT YOURS</span>
         <h2>設計你的時刻表</h2>
-        <label>01 · 選擇圖片尺寸</label>
-        <div className="poster-format-options">
-          {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
-            const item = POSTER_FORMATS[key];
-            return (
-              <button
-                key={key}
-                type="button"
-                className={format === key ? 'active' : ''}
-                onClick={() => setFormat(key)}
-              >
-                <b>{item.ratio}</b>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <div className="poster-mobile-tabs" role="tablist" aria-label="製圖步驟">
+          {POSTER_STEPS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              role="tab"
+              aria-selected={mobileStep === s.key}
+              className={mobileStep === s.key ? 'active' : ''}
+              onClick={() => setMobileStep(s.key)}
+            >
+              <em>{s.num}</em>
+              <span>{s.label}</span>
+            </button>
+          ))}
         </div>
-        <label>02 · 選擇月份</label>
-        <MonthSwitch month={month} setMonth={setMonth} />
-        <p className="poster-count">
-          本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
-        </p>
-        <label>03 · 放入喜歡的背景照片</label>
-        <label className="upload">
-          <Upload size={24} />
-          <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
-          <span>JPG、PNG、WebP · 最大 15 MB</span>
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(e) => void upload(e.target.files?.[0])}
-          />
-        </label>
-        {photo && (
-          <>
+
+        <div className="poster-step" data-active={mobileStep === 'size'}>
+          <label>01 · 選擇圖片尺寸</label>
+          <div className="poster-format-options">
+            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
+              const item = POSTER_FORMATS[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={format === key ? 'active' : ''}
+                  onClick={() => setFormat(key)}
+                >
+                  <b>{item.ratio}</b>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'month'}>
+          <label>02 · 選擇月份</label>
+          <MonthSwitch month={month} setMonth={setMonth} />
+          <p className="poster-count">
+            本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
+          </p>
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'photo'}>
+          <label>03 · 放入喜歡的背景照片</label>
+          <label className="upload">
+            <Upload size={24} />
+            <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
+            <span>JPG、PNG、WebP · 最大 15 MB</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => void upload(e.target.files?.[0])}
+            />
+          </label>
+          {photo && (
+            <>
+              <div className="poster-photo-actions">
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => {
+                    setPosX(50);
+                    setPosY(50);
+                  }}
+                >
+                  重設置中
+                </button>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => setPhoto(null)}
+                >
+                  移除照片
+                </button>
+              </div>
+              <p className="poster-drag-tip">
+                可直接用手指或滑鼠在預覽圖上拖曳照片位置
+              </p>
+              <label>
+                左右位置{' '}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={posX}
+                  onChange={(e) => setPosX(+e.target.value)}
+                />
+              </label>
+              <label>
+                上下位置{' '}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={posY}
+                  onChange={(e) => setPosY(+e.target.value)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+
+        <div className="poster-step" data-active={mobileStep === 'tone'}>
+          <label>04 · 配色與背景明暗</label>
+          <div className="tone-options">
             <button
               type="button"
-              className="text-btn"
-              onClick={() => setPhoto(null)}
+              onClick={() => setTone('cream')}
+              className={tone === 'cream' ? 'active' : ''}
             >
-              移除照片
+              <i />
+              淺底奶油
             </button>
-            <label>
-              左右位置{' '}
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={posX}
-                onChange={(e) => setPosX(+e.target.value)}
-              />
-            </label>
-            <label>
-              上下位置{' '}
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={posY}
-                onChange={(e) => setPosY(+e.target.value)}
-              />
-            </label>
-          </>
-        )}
-        <label>04 · 配色與背景明暗</label>
-        <div className="tone-options">
-          <button
-            type="button"
-            onClick={() => setTone('cream')}
-            className={tone === 'cream' ? 'active' : ''}
-          >
-            <i />
-            淺底奶油
-          </button>
-          <button
-            type="button"
-            onClick={() => setTone('cocoa')}
-            className={tone === 'cocoa' ? 'active' : ''}
-          >
-            <i />
-            深底主題
-          </button>
+            <button
+              type="button"
+              onClick={() => setTone('cocoa')}
+              className={tone === 'cocoa' ? 'active' : ''}
+            >
+              <i />
+              深底主題
+            </button>
+          </div>
+          <label className="range-label">
+            文字底色遮罩 <span>{opacity}%</span>
+            <input
+              type="range"
+              min="30"
+              max="95"
+              value={opacity}
+              onChange={(e) => setOpacity(+e.target.value)}
+            />
+          </label>
         </div>
-        <label className="range-label">
-          文字底色遮罩 <span>{opacity}%</span>
-          <input
-            type="range"
-            min="30"
-            max="95"
-            value={opacity}
-            onChange={(e) => setOpacity(+e.target.value)}
-          />
-        </label>
-        <label>05 · 圖片文字與顯示</label>
-        <div className="poster-text-fields">
-          <div className="poster-text-item">
-            <div className="poster-text-head">
-              <span>上方英文標語</span>
-              <label className="poster-toggle">
-                <input
-                  type="checkbox"
-                  checked={showTopEyebrow}
-                  onChange={(e) => setShowTopEyebrow(e.target.checked)}
-                />
-                顯示
-              </label>
+
+        <div className="poster-step" data-active={mobileStep === 'text'}>
+          <label>05 · 圖片文字與顯示</label>
+          <div className="poster-text-fields">
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>上方英文標語</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showTopEyebrow}
+                    onChange={(e) => setShowTopEyebrow(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={topEyebrow}
+                disabled={!showTopEyebrow}
+                onChange={(e) => setTopEyebrow(e.target.value)}
+                placeholder="輸入上方英文標語"
+              />
             </div>
-            <input
-              type="text"
-              value={topEyebrow}
-              disabled={!showTopEyebrow}
-              onChange={(e) => setTopEyebrow(e.target.value)}
-              placeholder="輸入上方英文標語"
-            />
-          </div>
-          <div className="poster-text-item">
-            <div className="poster-text-head">
-              <span>工作室名稱</span>
-              <label className="poster-toggle">
-                <input
-                  type="checkbox"
-                  checked={showStudioTitle}
-                  onChange={(e) => setShowStudioTitle(e.target.checked)}
-                />
-                顯示
-              </label>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>工作室名稱</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showStudioTitle}
+                    onChange={(e) => setShowStudioTitle(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={studioTitle}
+                disabled={!showStudioTitle}
+                onChange={(e) => setStudioTitle(e.target.value)}
+                placeholder="輸入工作室名稱"
+              />
             </div>
-            <input
-              type="text"
-              value={studioTitle}
-              disabled={!showStudioTitle}
-              onChange={(e) => setStudioTitle(e.target.value)}
-              placeholder="輸入工作室名稱"
-            />
-          </div>
-          <div className="poster-text-item">
-            <div className="poster-text-head">
-              <span>底部主標語</span>
-              <label className="poster-toggle">
-                <input
-                  type="checkbox"
-                  checked={showFooterHeadline}
-                  onChange={(e) => setShowFooterHeadline(e.target.checked)}
-                />
-                顯示
-              </label>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>底部主標語</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showFooterHeadline}
+                    onChange={(e) => setShowFooterHeadline(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={footerHeadline}
+                disabled={!showFooterHeadline}
+                onChange={(e) => setFooterHeadline(e.target.value)}
+                placeholder="輸入底部主標語"
+              />
             </div>
-            <input
-              type="text"
-              value={footerHeadline}
-              disabled={!showFooterHeadline}
-              onChange={(e) => setFooterHeadline(e.target.value)}
-              placeholder="輸入底部主標語"
-            />
-          </div>
-          <div className="poster-text-item">
-            <div className="poster-text-head">
-              <span>底部說明文字</span>
-              <label className="poster-toggle">
-                <input
-                  type="checkbox"
-                  checked={showFooterSubtext}
-                  onChange={(e) => setShowFooterSubtext(e.target.checked)}
-                />
-                顯示
-              </label>
+            <div className="poster-text-item">
+              <div className="poster-text-head">
+                <span>底部說明文字</span>
+                <label className="poster-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showFooterSubtext}
+                    onChange={(e) => setShowFooterSubtext(e.target.checked)}
+                  />
+                  顯示
+                </label>
+              </div>
+              <input
+                type="text"
+                value={footerSubtext}
+                disabled={!showFooterSubtext}
+                onChange={(e) => setFooterSubtext(e.target.value)}
+                placeholder="輸入底部說明文字"
+              />
             </div>
-            <input
-              type="text"
-              value={footerSubtext}
-              disabled={!showFooterSubtext}
-              onChange={(e) => setFooterSubtext(e.target.value)}
-              placeholder="輸入底部說明文字"
-            />
           </div>
         </div>
+
         <button type="button" className="btn primary" onClick={download}>
           <Download size={17} />
           下載 IG 貼文圖片
@@ -3260,12 +3374,23 @@ function Poster({
             <span className="green-dot" />
             即時預覽
           </span>
-          <small>{activeFormat.badge}</small>
+          <div className="preview-heading-right">
+            {photo && <span className="poster-drag-badge">可拖曳照片</span>}
+            <small>{activeFormat.badge}</small>
+          </div>
         </div>
         <canvas
           ref={canvas}
           width={activeFormat.width}
           height={activeFormat.height}
+          style={{
+            touchAction: photo ? 'none' : 'auto',
+            cursor: photo ? (dragging ? 'grabbing' : 'grab') : 'default',
+          }}
+          onPointerDown={onCanvasPointerDown}
+          onPointerMove={onCanvasPointerMove}
+          onPointerUp={endCanvasDrag}
+          onPointerCancel={endCanvasDrag}
           aria-label={`${month} 可預約時刻表預覽`}
         />
         <p>讓每一個空檔，都帶著你的風格。</p>
