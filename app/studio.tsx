@@ -2680,6 +2680,45 @@ function Modal({
   );
 }
 
+type PosterFormatKey = 'square' | 'portrait' | 'story';
+
+const POSTER_FORMATS: Record<
+  PosterFormatKey,
+  {
+    label: string;
+    ratio: string;
+    width: number;
+    height: number;
+    badge: string;
+    exportNote: string;
+  }
+> = {
+  square: {
+    label: '方形貼文',
+    ratio: '1:1',
+    width: 1080,
+    height: 1080,
+    badge: 'INSTAGRAM POST · 1:1',
+    exportNote: 'PNG · 1080 × 1080 px · 1:1 方形',
+  },
+  portrait: {
+    label: '直式貼文',
+    ratio: '4:5',
+    width: 1080,
+    height: 1350,
+    badge: 'INSTAGRAM POST · 4:5',
+    exportNote: 'PNG · 1080 × 1350 px · 4:5 直式',
+  },
+  story: {
+    label: '限時動態',
+    ratio: '9:16',
+    width: 1080,
+    height: 1920,
+    badge: 'INSTAGRAM STORY · 9:16',
+    exportNote: 'PNG · 1080 × 1920 px · 9:16 限動',
+  },
+};
+
 function Poster({
   shop,
   month,
@@ -2696,6 +2735,7 @@ function Poster({
   notify: (s: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [format, setFormat] = useState<PosterFormatKey>('portrait');
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [opacity, setOpacity] = useState(84);
   const [posX, setPosX] = useState(50);
@@ -2721,11 +2761,16 @@ function Poster({
     (s) => s.status === 'open' && s.date + 'T' + s.time > now,
   );
 
+  const activeFormat = POSTER_FORMATS[format];
+
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
+
+    const W = activeFormat.width;
+    const H = activeFormat.height;
 
     const currentNow = twNow();
     const openSlots = slots.filter(
@@ -2740,14 +2785,14 @@ function Poster({
     const [ar, ag, ab] = hexToRgb(theme.accent);
 
     ctx.fillStyle = dark ? theme.primary : theme.bg;
-    ctx.fillRect(0, 0, 1080, 1350);
+    ctx.fillRect(0, 0, W, H);
 
     if (photo) {
-      const scale = Math.max(1080 / photo.width, 1350 / photo.height);
+      const scale = Math.max(W / photo.width, H / photo.height);
       ctx.drawImage(
         photo,
-        ((1080 - photo.width * scale) * posX) / 100,
-        ((1350 - photo.height * scale) * posY) / 100,
+        ((W - photo.width * scale) * posX) / 100,
+        ((H - photo.height * scale) * posY) / 100,
         photo.width * scale,
         photo.height * scale,
       );
@@ -2755,7 +2800,7 @@ function Poster({
       ctx.fillStyle = dark ? derived['--green-mid'] : theme.accent;
       for (let i = 0; i < 27; i += 2) {
         ctx.globalAlpha = dark ? 0.22 : 0.28;
-        ctx.fillRect(i * 40, 0, 40, 1350);
+        ctx.fillRect(i * 40, 0, 40, H);
       }
       ctx.globalAlpha = 1;
     }
@@ -2763,53 +2808,129 @@ function Poster({
     ctx.fillStyle = dark
       ? `rgba(${pr},${pg},${pb},${opacity / 100})`
       : `rgba(${br},${bgG},${bb},${opacity / 100})`;
-    ctx.fillRect(42, 42, 996, 1266);
+    ctx.fillRect(42, 42, W - 84, H - 84);
     ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
-    ctx.strokeRect(58, 58, 964, 1234);
+    ctx.strokeRect(58, 58, W - 116, H - 116);
+
+    const layout =
+      format === 'square'
+        ? {
+            eyebrowY: 96,
+            eyebrowFont: 18,
+            titleY: 142,
+            titleYNoEyebrow: 118,
+            titleFont: 34,
+            monthY: 216,
+            monthFont: 74,
+            dateLineY: 256,
+            dateFont: 20,
+            weekdayY: 298,
+            weekdayFont: 19,
+            gridY: 318,
+            gridH: 540,
+            footerHeadlineY: 916,
+            footerHeadlineFont: 22,
+            footerSubtextY: 954,
+            footerSubtextYNoHead: 928,
+            footerSubtextFont: 17,
+            watermarkY: 1006,
+          }
+        : format === 'story'
+          ? {
+              eyebrowY: 185,
+              eyebrowFont: 22,
+              titleY: 255,
+              titleYNoEyebrow: 220,
+              titleFont: 44,
+              monthY: 385,
+              monthFont: 120,
+              dateLineY: 445,
+              dateFont: 24,
+              weekdayY: 520,
+              weekdayFont: 22,
+              gridY: 550,
+              gridH: 980,
+              footerHeadlineY: 1640,
+              footerHeadlineFont: 28,
+              footerSubtextY: 1694,
+              footerSubtextYNoHead: 1656,
+              footerSubtextFont: 21,
+              watermarkY: 1836,
+            }
+          : {
+              eyebrowY: 105,
+              eyebrowFont: 20,
+              titleY: 165,
+              titleYNoEyebrow: 135,
+              titleFont: 38,
+              monthY: 265,
+              monthFont: 96,
+              dateLineY: 315,
+              dateFont: 22,
+              weekdayY: 364,
+              weekdayFont: 21,
+              gridY: 390,
+              gridH: 700,
+              footerHeadlineY: 1158,
+              footerHeadlineFont: 24,
+              footerSubtextY: 1204,
+              footerSubtextYNoHead: 1172,
+              footerSubtextFont: 19,
+              watermarkY: 1272,
+            };
 
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
     if (hasTopEyebrow) {
-      ctx.font = '600 20px sans-serif';
-      ctx.fillText(topEyebrow.trim(), 540, 105);
+      ctx.font = `600 ${layout.eyebrowFont}px sans-serif`;
+      ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
 
     if (showStudioTitle && studioTitle.trim().length > 0) {
-      ctx.font = '600 38px serif';
+      ctx.font = `600 ${layout.titleFont}px serif`;
       let title = studioTitle.trim();
       while (ctx.measureText(title).width > 860 && title.length > 1) {
         title = title.slice(0, -2) + '…';
       }
-      ctx.fillText(title, 540, hasTopEyebrow ? 165 : 135);
+      ctx.fillText(
+        title,
+        540,
+        hasTopEyebrow ? layout.titleY : layout.titleYNoEyebrow,
+      );
     }
 
-    ctx.font = 'italic 96px Georgia, serif';
+    ctx.font = `italic ${layout.monthFont}px Georgia, serif`;
     ctx.fillStyle = accent;
-    ctx.fillText(month.slice(5), 540, 265);
+    ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = '500 22px sans-serif';
+    ctx.font = `500 ${layout.dateFont}px sans-serif`;
     ctx.fillText(
       `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
-      315,
+      layout.dateLineY,
     );
 
     const cells = days(month);
     const rows = cells.length / 7;
     const x = 84;
-    const y = 390;
+    const y = layout.gridY;
     const w = 912 / 7;
-    const h = 700 / rows;
+    const h = layout.gridH / rows;
 
-    ctx.font = '600 21px sans-serif';
-    weekdays.forEach((v, i) => ctx.fillText(v, x + w * (i + 0.5), 364));
+    ctx.font = `600 ${layout.weekdayFont}px sans-serif`;
+    weekdays.forEach((v, i) =>
+      ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
+    );
     ctx.strokeStyle = dark
       ? `rgba(${ar},${ag},${ab},.32)`
       : `rgba(${pr},${pg},${pb},.2)`;
     ctx.lineWidth = 1.5;
+
+    const dateLabelOffset = h < 115 ? 24 : 28;
+    const slotStartOffset = h < 115 ? 44 : 52;
 
     cells.forEach((date, i) => {
       const cx = x + (i % 7) * w;
@@ -2818,26 +2939,44 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = '600 22px Georgia,serif';
-      ctx.fillText(String(Number(date.slice(8))), cx + 12, cy + 28);
+      ctx.font = `600 ${h < 115 ? 19 : 22}px Georgia,serif`;
+      ctx.fillText(
+        String(Number(date.slice(8))),
+        cx + 12,
+        cy + dateLabelOffset,
+      );
       const a = openSlots.filter((s) => s.date === date);
       if (a.length) {
         const cols = a.length > 12 ? 3 : 2;
         const lines = Math.ceil(a.length / cols);
-        const font = a.length > 12 ? 13 : 18;
-        const lineH = Math.min(25, (h - 45) / Math.max(lines, 1));
+        const font =
+          h < 115
+            ? a.length > 9
+              ? 12
+              : 15
+            : h > 155
+              ? a.length > 12
+                ? 15
+                : 20
+              : a.length > 12
+                ? 13
+                : 18;
+        const lineH = Math.min(
+          h > 155 ? 30 : 25,
+          (h - slotStartOffset + 6) / Math.max(lines, 1),
+        );
         ctx.font = `600 ${font}px sans-serif`;
         ctx.textAlign = 'center';
         a.forEach((s, j) =>
           ctx.fillText(
             s.time,
             cx + (w / cols) * ((j % cols) + 0.5),
-            cy + 52 + Math.floor(j / cols) * lineH,
+            cy + slotStartOffset + Math.floor(j / cols) * lineH,
           ),
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = '17px sans-serif';
+        ctx.font = `${h < 115 ? 15 : 17}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -2849,12 +2988,18 @@ function Poster({
     const hasFooterHeadline =
       showFooterHeadline && footerHeadline.trim().length > 0;
     if (hasFooterHeadline) {
-      ctx.font = '600 24px serif';
-      ctx.fillText(footerHeadline.trim(), 540, 1158);
+      ctx.font = `600 ${layout.footerHeadlineFont}px serif`;
+      ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
     }
     if (showFooterSubtext && footerSubtext.trim().length > 0) {
-      ctx.font = '19px sans-serif';
-      ctx.fillText(footerSubtext.trim(), 540, hasFooterHeadline ? 1204 : 1172);
+      ctx.font = `${layout.footerSubtextFont}px sans-serif`;
+      ctx.fillText(
+        footerSubtext.trim(),
+        540,
+        hasFooterHeadline
+          ? layout.footerSubtextY
+          : layout.footerSubtextYNoHead,
+      );
     }
 
     ctx.save();
@@ -2862,9 +3007,11 @@ function Poster({
     ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;
     ctx.font = '500 14px sans-serif';
-    ctx.fillText('使用 Good Time 製圖', 1002, 1272);
+    ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
     ctx.restore();
   }, [
+    format,
+    activeFormat,
     photo,
     opacity,
     posX,
@@ -2919,12 +3066,29 @@ function Poster({
       <section className="card poster-controls">
         <span className="eyebrow">MAKE IT YOURS</span>
         <h2>設計你的時刻表</h2>
-        <label>01 · 選擇月份</label>
+        <label>01 · 選擇圖片尺寸</label>
+        <div className="poster-format-options">
+          {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
+            const item = POSTER_FORMATS[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                className={format === key ? 'active' : ''}
+                onClick={() => setFormat(key)}
+              >
+                <b>{item.ratio}</b>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <label>02 · 選擇月份</label>
         <MonthSwitch month={month} setMonth={setMonth} />
         <p className="poster-count">
           本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
         </p>
-        <label>02 · 放入喜歡的背景照片</label>
+        <label>03 · 放入喜歡的背景照片</label>
         <label className="upload">
           <Upload size={24} />
           <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
@@ -2966,7 +3130,7 @@ function Poster({
             </label>
           </>
         )}
-        <label>03 · 配色與背景明暗</label>
+        <label>04 · 配色與背景明暗</label>
         <div className="tone-options">
           <button
             type="button"
@@ -2995,7 +3159,7 @@ function Poster({
             onChange={(e) => setOpacity(+e.target.value)}
           />
         </label>
-        <label>04 · 圖片文字與顯示</label>
+        <label>05 · 圖片文字與顯示</label>
         <div className="poster-text-fields">
           <div className="poster-text-item">
             <div className="poster-text-head">
@@ -3082,7 +3246,7 @@ function Poster({
           <Download size={17} />
           下載 IG 貼文圖片
         </button>
-        <small className="export-note">PNG · 1080 × 1350 px · 4:5 直式</small>
+        <small className="export-note">{activeFormat.exportNote}</small>
         <div className="panel-note">
           <CircleHelp size={17} />
           <p>
@@ -3096,12 +3260,12 @@ function Poster({
             <span className="green-dot" />
             即時預覽
           </span>
-          <small>INSTAGRAM POST · 4:5</small>
+          <small>{activeFormat.badge}</small>
         </div>
         <canvas
           ref={canvas}
-          width={1080}
-          height={1350}
+          width={activeFormat.width}
+          height={activeFormat.height}
           aria-label={`${month} 可預約時刻表預覽`}
         />
         <p>讓每一個空檔，都帶著你的風格。</p>

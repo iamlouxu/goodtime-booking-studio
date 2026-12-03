@@ -2678,6 +2678,46 @@ button.stat-card:hover {
   margin: 8px 0 18px;
 }
 
+.poster-format-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.poster-format-options button {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: #ffffff;
+  color: var(--ink);
+  transition: all 0.15s ease;
+}
+
+.poster-format-options button b {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.poster-format-options button span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.poster-format-options button.active {
+  border-color: var(--green);
+  background: var(--pink-soft);
+  color: var(--green);
+}
+
+.poster-format-options button.active span {
+  color: var(--green);
+  font-weight: 600;
+}
+
 .poster-controls .month-switch {
   justify-content: space-between;
   background: var(--green-soft);
@@ -2891,9 +2931,10 @@ button.stat-card:hover {
 }
 
 .poster-stage canvas {
-  width: 100%;
-  max-width: 460px;
+  width: auto;
   height: auto;
+  max-width: min(100%, 460px);
+  max-height: 74vh;
   border-radius: 8px;
   box-shadow: 0 16px 40px rgba(22, 38, 31, 0.16);
 }
