@@ -1436,21 +1436,10 @@ button.stat-card:hover {
   padding-bottom: 18px;
 }
 
-.requests-top h3 {
-  font-size: 18px;
+.requests-top h2 {
+  font-size: 20px;
   font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.requests-top .muted {
-  font-size: 12px;
-}
-
-.requests-controls {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  margin: 6px 0 0;
 }
 
 .filters {
@@ -1475,6 +1464,15 @@ button.stat-card:hover {
   box-shadow: var(--shadow-sm);
 }
 
+.requests-table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.requests-table-inner {
+  min-width: 780px;
+}
+
 .table-header {
   background: var(--green-darkest);
   color: #ffffff;
@@ -1494,8 +1492,8 @@ button.stat-card:hover {
   flex-direction: column;
 }
 
-.request-list > .empty {
-  padding: 64px 10px;
+.requests-empty {
+  padding: 56px 12px;
 }
 
 .request-item {
@@ -3884,40 +3882,6 @@ button.stat-card:hover {
   .day-panel .empty {
     grid-column: 1 / -1;
   }
-  .table-header {
-    display: none;
-  }
-  .request-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-  }
-  .request-item {
-    border-bottom: 0;
-  }
-  .request-item .slot-row {
-    display: block;
-    border: 1px solid var(--border);
-    padding: 16px;
-  }
-  .request-item .slot-top {
-    display: flex;
-  }
-  .request-item .slot-top > .status {
-    display: inline-block;
-  }
-  .request-item .slot-main-info {
-    display: block;
-  }
-  .request-item .slot-main-info h3 {
-    margin-top: 10px;
-  }
-  .request-item .slot-status-col {
-    display: none;
-  }
-  .request-item .slot-actions {
-    margin-top: 12px;
-  }
   .welcome-main {
     grid-template-columns: 1fr;
   }
@@ -3929,6 +3893,32 @@ button.stat-card:hover {
   }
   .welcome-nav {
     display: none;
+  }
+}
+
+@media (max-width: 1000px) and (min-width: 701px) {
+  .requests-top {
+    gap: 10px;
+  }
+  .requests-top .eyebrow {
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+  .requests-top h2 {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .requests-top .month-switch {
+    gap: 6px;
+  }
+  .requests-top .month-switch h2 {
+    font-size: 15px;
+    margin: 0;
+  }
+  .requests-top .filters button {
+    padding: 6px 10px;
+    font-size: 11px;
+    white-space: nowrap;
   }
 }
 
@@ -4126,7 +4116,6 @@ button.stat-card:hover {
     text-align: center;
   }
   .day-panel .slot-list,
-  .request-list,
   .settings-grid,
   .booking-layout,
   .poster-layout,
@@ -4219,8 +4208,28 @@ button.stat-card:hover {
     box-shadow: 0 8px 20px rgba(22, 38, 31, 0.18);
   }
   .requests-top {
+    display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .requests-top .requests-heading {
+    order: 1;
+  }
+  .requests-top .filters {
+    order: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+  }
+  .requests-top .filters button {
+    text-align: center;
+    padding: 8px 6px;
+  }
+  .requests-top .month-switch {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
   }
   .modal input,
   .modal textarea,

@@ -1643,69 +1643,75 @@ export default function Studio({
 
               <section className="card requests">
                 <div className="requests-top">
-                  <div>
-                    <h3>Recent Booking Activity · 預約與時段明細</h3>
-                    <p className="muted">
-                      集中檢視並確認客人的預約申請，點選右側按鈕即可更新時段狀態。
-                    </p>
+                  <div className="requests-heading">
+                    <span className="eyebrow">RECENT BOOKING ACTIVITY</span>
+                    <h2>預約與時段明細</h2>
                   </div>
-                  <div className="requests-controls">
-                    <div className="filters">
-                      {['pending', 'booked', 'all'].map((s) => (
-                        <button
-                          type="button"
-                          className={requestFilter === s ? 'active' : ''}
-                          key={s}
-                          onClick={() => setRequestFilter(s)}
-                        >
-                          {s === 'all' ? '全部時段' : statuses[s]}
-                        </button>
-                      ))}
+                  <MonthSwitch month={month} setMonth={editMonth} />
+                  <div className="filters">
+                    {['pending', 'booked', 'all'].map((s) => (
+                      <button
+                        type="button"
+                        className={requestFilter === s ? 'active' : ''}
+                        key={s}
+                        onClick={() => setRequestFilter(s)}
+                      >
+                        {s === 'all' ? '全部時段' : statuses[s]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="requests-table-scroll">
+                  <div className="requests-table-inner">
+                    <div className="table-header">
+                      <span>日期與時間</span>
+                      <span>客人 / 時段說明</span>
+                      <span>聯絡電話</span>
+                      <span>備註內容</span>
+                      <span>目前狀態</span>
+                      <span>操作管理</span>
                     </div>
-                    <MonthSwitch month={month} setMonth={editMonth} />
-                  </div>
-                </div>
-                <div className="table-header">
-                  <span>日期與時間</span>
-                  <span>客人 / 時段說明</span>
-                  <span>聯絡電話</span>
-                  <span>備註內容</span>
-                  <span>目前狀態</span>
-                  <span>操作管理</span>
-                </div>
-                <div className="request-list">
-                  {slots
-                    .filter(
+                    {slots.some(
                       (s) =>
                         requestFilter === 'all' || s.status === requestFilter,
-                    )
-                    .map((s) => (
-                      <div className="request-item" key={s.id}>
-                        <span className="request-date">{s.date}</span>
-                        <SlotRow
-                          slot={s}
-                          services={services}
-                          busy={busy}
-                          act={act}
-                        />
+                    ) && (
+                      <div className="request-list">
+                        {slots
+                          .filter(
+                            (s) =>
+                              requestFilter === 'all' ||
+                              s.status === requestFilter,
+                          )
+                          .map((s) => (
+                            <div className="request-item" key={s.id}>
+                              <span className="request-date">{s.date}</span>
+                              <SlotRow
+                                slot={s}
+                                services={services}
+                                busy={busy}
+                                act={act}
+                              />
+                            </div>
+                          ))}
                       </div>
-                    ))}
-                  {!slots.some(
-                    (s) =>
-                      requestFilter === 'all' || s.status === requestFilter,
-                  ) && (
-                    <div className="empty">
-                      <CheckCircle2 size={36} strokeWidth={1.2} />
-                      <h3>
-                        目前沒有
-                        {requestFilter === 'all'
-                          ? '時段'
-                          : statuses[requestFilter] + '預約'}
-                      </h3>
-                      <p>新增開放時段並分享連結，就能開始接收預約。</p>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
+                {!slots.some(
+                  (s) =>
+                    requestFilter === 'all' || s.status === requestFilter,
+                ) && (
+                  <div className="empty requests-empty">
+                    <CheckCircle2 size={36} strokeWidth={1.2} />
+                    <h3>
+                      目前沒有
+                      {requestFilter === 'all'
+                        ? '時段'
+                        : statuses[requestFilter] + '預約'}
+                    </h3>
+                    <p>新增開放時段並分享連結，就能開始接收預約。</p>
+                  </div>
+                )}
               </section>
             </>
           )}
