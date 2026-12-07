@@ -299,6 +299,10 @@ label > span {
   color: var(--muted);
 }
 
+.app-shell .brand {
+  color: var(--green);
+}
+
 .brand-mark {
   width: 34px;
   height: 34px;

@@ -3139,14 +3139,13 @@ function Poster({
               className={mobileStep === s.key ? 'active' : ''}
               onClick={() => setMobileStep(s.key)}
             >
-              <em>{s.num}</em>
               <span>{s.label}</span>
             </button>
           ))}
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
-          <label>01 · 選擇圖片尺寸</label>
+          <label>選擇圖片尺寸</label>
           <div className="poster-format-options">
             {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
               const item = POSTER_FORMATS[key];
@@ -3166,15 +3165,12 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
-          <label>02 · 選擇月份</label>
+          <label>選擇月份</label>
           <MonthSwitch month={month} setMonth={setMonth} />
-          <p className="poster-count">
-            本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
-          </p>
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'photo'}>
-          <label>03 · 放入喜歡的背景照片</label>
+          <label>放入喜歡的背景照片</label>
           <label className="upload">
             <Upload size={24} />
             <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
@@ -3234,7 +3230,7 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
-          <label>04 · 配色與背景明暗</label>
+          <label>配色與背景明暗</label>
           <div className="tone-options">
             <button
               type="button"
@@ -3266,7 +3262,7 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'text'}>
-          <label>05 · 圖片文字與顯示</label>
+          <label>圖片文字與顯示</label>
           <div className="poster-text-fields">
             <div className="poster-text-item">
               <div className="poster-text-head">
