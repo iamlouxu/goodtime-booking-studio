@@ -1383,7 +1383,10 @@ export default function Studio({
       <div className="main-shell">
         <main className="workspace">
           <div className="page-heading">
-            <div>
+            <div className="page-heading-mobile-brand">
+              <Brand />
+            </div>
+            <div className="page-heading-copy">
               <span className="eyebrow">
                 {tab === 'poster'
                   ? 'FROM YOUR CALENDAR · TO YOUR FEED'
