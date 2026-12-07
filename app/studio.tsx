@@ -367,18 +367,11 @@ const tabBreadcrumbLabels: Record<TabKey, string> = {
   settings: '工作室品牌設定',
 };
 
-const tabHeadings: Record<TabKey, string> = {
-  calendar: '把每個美好時刻，安排妥當。',
-  requests: '每一份期待，都值得回應。',
-  poster: '你的空檔，也可以很好看。',
-  settings: '讓客人一眼認出你。',
-};
-
 const tabDescriptions: Record<TabKey, string> = {
-  calendar: '預約、空檔與日常，在這裡一目了然。',
-  requests: '確認客人的預約，讓下一次相遇如期而至。',
-  poster: '選一張喜歡的照片，讓月曆成為下一篇貼文。',
-  settings: '設定工作室資訊、專屬預約連結與品牌主題配色。',
+  calendar: '整合預約與空檔，清楚掌握行程',
+  requests: '集中查看申請，快速確認預約',
+  poster: '自動帶入空檔，一鍵生成預約時刻表',
+  settings: '設定品牌資訊、專屬預約連結與配色',
 };
 
 const actionMessages: Record<string, string> = {
@@ -1392,8 +1385,7 @@ export default function Studio({
                   ? 'FROM YOUR CALENDAR · TO YOUR FEED'
                   : 'STUDIO INSIGHTS DASHBOARD'}
               </span>
-              <h1>{tabHeadings[tab]}</h1>
-              <p>{tabDescriptions[tab]}</p>
+              <h1>{tabDescriptions[tab]}</h1>
             </div>
             <div className="studio-badge">
               {shop.avatar ? (

@@ -607,9 +607,9 @@ label > span {
 
 .page-heading h1 {
   font-family: 'Plus Jakarta Sans', 'Noto Sans TC', sans-serif;
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 600;
-  margin: 0 0 6px;
+  margin: 0;
   letter-spacing: -0.3px;
   color: var(--ink);
 }
@@ -3983,15 +3983,24 @@ button.stat-card:hover {
     font-size: 16px;
   }
   .page-heading {
+    flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 16px;
-  }
-  .page-heading-copy {
-    display: none;
   }
   .page-heading-mobile-brand {
     display: flex;
     align-items: center;
+    order: 1;
+  }
+  .page-heading .studio-badge {
+    order: 2;
+  }
+  .page-heading-copy {
+    order: 3;
+    flex: 0 0 100%;
+  }
+  .page-heading h1 {
+    font-size: 14px;
   }
   .page-heading-mobile-brand .brand {
     font-size: 18px;
