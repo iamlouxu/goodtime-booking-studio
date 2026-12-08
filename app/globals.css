@@ -371,6 +371,10 @@ label > span {
   gap: 6px;
 }
 
+.sidebar-others {
+  margin-top: 6px;
+}
+
 .sidebar nav button,
 .sidebar-others button,
 .sidebar-others a {

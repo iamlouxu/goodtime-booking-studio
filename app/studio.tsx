@@ -1511,7 +1511,6 @@ export default function Studio({
         <Brand />
         {notice}
         <div className="setup-card">
-          <span className="eyebrow">WELCOME TO YOUR LITTLE STUDIO</span>
           <Flower2 size={52} strokeWidth={1.2} />
           <h1>
             美好的開始，
@@ -1576,7 +1575,6 @@ export default function Studio({
                 className="booking-hero-avatar"
               />
             )}
-            <span className="eyebrow">A MOMENT JUST FOR YOU</span>
             <h1>{shop.name}</h1>
             <span className="subtle-chip">
               選擇時間 · 留下資料 · 等待店家確認
@@ -1817,7 +1815,6 @@ export default function Studio({
       {notice}
       <aside className="sidebar">
         <Brand />
-        <div className="nav-heading">MAIN MENU</div>
         <nav>
           {navItems.map((n) => (
             <button
@@ -1834,7 +1831,6 @@ export default function Studio({
             </button>
           ))}
         </nav>
-        <div className="nav-heading others-heading">OTHERS</div>
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
             <Link2 size={17} />
@@ -1867,11 +1863,6 @@ export default function Studio({
               <Brand />
             </div>
             <div className="page-heading-copy">
-              <span className="eyebrow">
-                {tab === 'poster'
-                  ? 'FROM YOUR CALENDAR · TO YOUR FEED'
-                  : 'STUDIO INSIGHTS DASHBOARD'}
-              </span>
               <h1>{tabDescriptions[tab]}</h1>
             </div>
             <div className="studio-badge">
@@ -2350,7 +2341,6 @@ export default function Studio({
               />
 
               <section className="card settings-card">
-                <span className="eyebrow">BOOKING LINK &amp; ACCESS</span>
                 <h2>你的專屬預約連結</h2>
                 <p className="muted">
                   把連結放在 IG 個人簡介，或直接傳給客人。所有預約都會進入這間工作室。
@@ -2520,7 +2510,6 @@ function StudioProfileCard({
 
   return (
     <section className="card settings-card">
-      <span className="eyebrow">STUDIO PROFILE</span>
       <h2>工作室資訊</h2>
       <p className="muted">頭貼與名稱會同步顯示在後台與客人的專屬預約頁。</p>
       <form
@@ -2673,7 +2662,6 @@ function ThemeStudioCard({
     <section className="card settings-card theme-studio-card">
       <div className="theme-studio-header">
         <div>
-          <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
           <h2>自訂工作室專屬配色</h2>
           <p className="muted">
             點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
@@ -3713,7 +3701,6 @@ function Poster({
   return (
     <div className="poster-layout">
       <section className="card poster-controls">
-        <span className="eyebrow">MAKE IT YOURS</span>
         <h2>設計你的時刻表</h2>
         <div className="poster-mobile-tabs" role="tablist" aria-label="製圖步驟">
           {POSTER_STEPS.map((s) => (
