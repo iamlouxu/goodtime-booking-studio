@@ -23,6 +23,19 @@ export const shops = sqliteTable("shops", {
   description: text("description").notNull(),
   theme: text("theme"),
   avatar: text("avatar"),
+  openDays: text("open_days"),
+  openTime: text("open_time"),
+  closeTime: text("close_time"),
+  slotInterval: integer("slot_interval"),
+});
+
+export const serviceCategories = sqliteTable("service_categories", {
+  id: text("id").primaryKey(),
+  shopId: text("shop_id")
+    .notNull()
+    .references(() => shops.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
 });
 
 export const services = sqliteTable("services", {
@@ -30,8 +43,10 @@ export const services = sqliteTable("services", {
   shopId: text("shop_id")
     .notNull()
     .references(() => shops.id, { onDelete: "cascade" }),
+  categoryId: text("category_id"),
   name: text("name").notNull(),
   durationMinutes: integer("duration_minutes").notNull(),
+  price: integer("price"),
   sortOrder: integer("sort_order").notNull().default(0),
 });
 

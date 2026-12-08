@@ -7,7 +7,16 @@ type ShopRow = {
   description: string;
   theme?: string | null;
   avatar?: string | null;
+  open_days?: string | null;
+  open_time?: string | null;
+  close_time?: string | null;
+  slot_interval?: number | null;
 };
+
+const DEFAULT_OPEN_DAYS = [2, 3, 4, 5, 6, 0];
+const DEFAULT_OPEN_TIME = "09:00";
+const DEFAULT_CLOSE_TIME = "17:00";
+const DEFAULT_SLOT_INTERVAL = 15;
 
 const fail = (message: string, status = 400) =>
   Response.json({ error: message }, { status });
@@ -17,26 +26,28 @@ const db = () => {
   return env.DB;
 };
 
-let themeColEnsured = false;
-async function ensureThemeColumn() {
-  if (themeColEnsured) return;
-  try {
-    await db().prepare("ALTER TABLE shops ADD COLUMN theme text").run();
-  } catch {
-    // Column already exists
+let schemaEnsured = false;
+async function ensureSchema() {
+  if (schemaEnsured) return;
+  const statements = [
+    "ALTER TABLE shops ADD COLUMN theme text",
+    "ALTER TABLE shops ADD COLUMN avatar text",
+    "ALTER TABLE shops ADD COLUMN open_days text",
+    "ALTER TABLE shops ADD COLUMN open_time text",
+    "ALTER TABLE shops ADD COLUMN close_time text",
+    "ALTER TABLE shops ADD COLUMN slot_interval integer",
+    "CREATE TABLE IF NOT EXISTS service_categories (id text PRIMARY KEY NOT NULL, shop_id text NOT NULL, name text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)",
+    "ALTER TABLE services ADD COLUMN category_id text",
+    "ALTER TABLE services ADD COLUMN price integer",
+  ];
+  for (const sql of statements) {
+    try {
+      await db().prepare(sql).run();
+    } catch {
+      // Column or table already exists
+    }
   }
-  themeColEnsured = true;
-}
-
-let avatarColEnsured = false;
-async function ensureAvatarColumn() {
-  if (avatarColEnsured) return;
-  try {
-    await db().prepare("ALTER TABLE shops ADD COLUMN avatar text").run();
-  } catch {
-    // Column already exists
-  }
-  avatarColEnsured = true;
+  schemaEnsured = true;
 }
 
 const nowLocal = () =>
@@ -45,6 +56,8 @@ const nowLocal = () =>
 const validDate = (d: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(d) &&
   new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
+
+const validTime = (t: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 
 const validHex = (c: unknown): c is string =>
   typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c.trim());
@@ -61,10 +74,35 @@ function minutesToTime(mins: number): string {
   return `${hh}:${mm}`;
 }
 
+function parseOpenDays(raw?: string | null): number[] {
+  if (!raw) return DEFAULT_OPEN_DAYS;
+  try {
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      return arr
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    }
+  } catch {}
+  return DEFAULT_OPEN_DAYS;
+}
+
+function normalizeShop(shop: ShopRow) {
+  return {
+    ...shop,
+    open_days: shop.open_days || JSON.stringify(DEFAULT_OPEN_DAYS),
+    open_time: shop.open_time || DEFAULT_OPEN_TIME,
+    close_time: shop.close_time || DEFAULT_CLOSE_TIME,
+    slot_interval:
+      shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+        ? shop.slot_interval
+        : DEFAULT_SLOT_INTERVAL,
+  };
+}
+
 export async function GET(req: Request) {
   try {
-    await ensureThemeColumn();
-    await ensureAvatarColumn();
+    await ensureSchema();
     const u = new URL(req.url);
     const id = u.searchParams.get("shop");
     const month = u.searchParams.get("month");
@@ -76,9 +114,12 @@ export async function GET(req: Request) {
     let shop: ShopRow | null = null;
     let owner = false;
 
+    const shopCols =
+      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval";
+
     if (id) {
       shop = await db()
-        .prepare("SELECT id, name, description, theme, avatar FROM shops WHERE id = ?")
+        .prepare(`SELECT ${shopCols} FROM shops WHERE id = ?`)
         .bind(id)
         .first<ShopRow>();
     } else {
@@ -86,7 +127,7 @@ export async function GET(req: Request) {
       if (!user) return fail("請先登入", 401);
 
       shop = await db()
-        .prepare("SELECT id, name, description, theme, avatar FROM shops WHERE owner = ?")
+        .prepare(`SELECT ${shopCols} FROM shops WHERE owner = ?`)
         .bind(user.userId)
         .first<ShopRow>();
       owner = true;
@@ -94,7 +135,7 @@ export async function GET(req: Request) {
 
     if (!shop) {
       return Response.json(
-        { shop: null, slots: [] },
+        { shop: null, slots: [], categories: [], services: [] },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -108,17 +149,25 @@ export async function GET(req: Request) {
       .bind(shop.id, month + "-%")
       .all();
 
+    const categoryRows = await db()
+      .prepare(
+        "SELECT id, shop_id, name, sort_order FROM service_categories WHERE shop_id = ? ORDER BY sort_order ASC, id ASC",
+      )
+      .bind(shop.id)
+      .all();
+
     const serviceRows = await db()
       .prepare(
-        "SELECT id, shop_id, name, duration_minutes, sort_order FROM services WHERE shop_id = ? ORDER BY sort_order ASC, id ASC",
+        "SELECT id, shop_id, category_id, name, duration_minutes, price, sort_order FROM services WHERE shop_id = ? ORDER BY sort_order ASC, id ASC",
       )
       .bind(shop.id)
       .all();
 
     return Response.json(
       {
-        shop,
+        shop: normalizeShop(shop),
         slots: rows.results,
+        categories: categoryRows.results,
         services: serviceRows.results,
         serverTime: nowLocal(),
       },
@@ -132,8 +181,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    await ensureThemeColumn();
-    await ensureAvatarColumn();
+    await ensureSchema();
     const origin = req.headers.get("origin");
     if (origin && origin !== new URL(req.url).origin) {
       return fail("來源不符", 403);
@@ -167,6 +215,18 @@ export async function POST(req: Request) {
       const shopId = String(b.shopId || "");
       const slotId = String(b.slotId || "");
 
+      const shopRow = await db()
+        .prepare("SELECT id, slot_interval FROM shops WHERE id = ?")
+        .bind(shopId)
+        .first<{ id: string; slot_interval?: number | null }>();
+      if (!shopRow) {
+        return fail("找不到這間工作室", 404);
+      }
+      const interval =
+        shopRow.slot_interval && [15, 30, 60].includes(shopRow.slot_interval)
+          ? shopRow.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+
       let durationMinutes = 0;
       if (serviceId) {
         const svc = await db()
@@ -190,6 +250,41 @@ export async function POST(req: Request) {
 
       if (!targetSlot) {
         return fail("這個時段剛被預約、已關閉或已過期，請選其他時間", 409);
+      }
+
+      const startMins = timeToMinutes(targetSlot.time);
+      const endMins = startMins + durationMinutes;
+      if (durationMinutes > 0 && endMins > 24 * 60) {
+        return fail("這個時段會超過當日營業時間，請選擇較早的時間", 409);
+      }
+      const endTime =
+        endMins === 24 * 60 ? "24:00" : minutesToTime(endMins);
+
+      // Verify every required interval step in [startMins, endMins) is open and no non-open slot overlaps
+      if (durationMinutes > interval) {
+        const daySlots = await db()
+          .prepare(
+            "SELECT time, status FROM slots WHERE shop_id = ? AND date = ? AND time >= ? AND time < ?",
+          )
+          .bind(shopId, targetSlot.date, targetSlot.time, endTime)
+          .all<{ time: string; status: string }>();
+
+        const slotMap = new Map(
+          daySlots.results.map((row) => [row.time, row.status]),
+        );
+
+        for (const row of daySlots.results) {
+          if (row.status !== "open") {
+            return fail("此時段與其他預約或未開放時段重疊，請改選其他時間", 409);
+          }
+        }
+
+        for (let m = startMins; m < endMins; m += interval) {
+          const t = minutesToTime(m);
+          if (slotMap.get(t) !== "open") {
+            return fail("此服務所需時間超過可預約範圍，請改選其他時間", 409);
+          }
+        }
       }
 
       const booking = crypto.randomUUID();
@@ -216,8 +311,6 @@ export async function POST(req: Request) {
       }
 
       if (durationMinutes > 0) {
-        const startMins = timeToMinutes(targetSlot.time);
-        const endTime = minutesToTime(startMins + durationMinutes);
         await db()
           .prepare(
             "UPDATE slots SET status = 'blocked', blocked_by_slot_id = ?, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND time > ? AND time < ?",
@@ -239,13 +332,17 @@ export async function POST(req: Request) {
 
       await db()
         .prepare(
-          "INSERT OR IGNORE INTO shops (id, owner, name, description) VALUES (?, ?, ?, ?)",
+          "INSERT OR IGNORE INTO shops (id, owner, name, description, open_days, open_time, close_time, slot_interval) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(
           crypto.randomUUID(),
           user.userId,
           name,
           "讓每一次相遇，都有剛剛好的時間。",
+          JSON.stringify(DEFAULT_OPEN_DAYS),
+          DEFAULT_OPEN_TIME,
+          DEFAULT_CLOSE_TIME,
+          DEFAULT_SLOT_INTERVAL,
         )
         .run();
 
@@ -253,9 +350,17 @@ export async function POST(req: Request) {
     }
 
     const shop = await db()
-      .prepare("SELECT id FROM shops WHERE owner = ?")
+      .prepare(
+        "SELECT id, open_days, open_time, close_time, slot_interval FROM shops WHERE owner = ?",
+      )
       .bind(user.userId)
-      .first<{ id: string }>();
+      .first<{
+        id: string;
+        open_days?: string | null;
+        open_time?: string | null;
+        close_time?: string | null;
+        slot_interval?: number | null;
+      }>();
 
     if (!shop) return fail("請先建立工作室", 404);
 
@@ -292,9 +397,162 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
+    if (b.action === "save_hours") {
+      const rawDays = Array.isArray(b.open_days) ? b.open_days : [];
+      const openDays = [
+        ...new Set(
+          rawDays
+            .map(Number)
+            .filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6),
+        ),
+      ];
+      if (!openDays.length) {
+        return fail("請至少勾選一天營業日");
+      }
+
+      const openTime = String(b.open_time || "");
+      const closeTime = String(b.close_time || "");
+      if (!validTime(openTime) || !validTime(closeTime)) {
+        return fail("營業時間格式不正確");
+      }
+      if (timeToMinutes(openTime) >= timeToMinutes(closeTime)) {
+        return fail("打烊時間必須晚於開始時間");
+      }
+
+      const interval = Number(b.slot_interval);
+      if (![15, 30, 60].includes(interval)) {
+        return fail("時段間隔僅支援 15、30 或 60 分鐘");
+      }
+
+      await db()
+        .prepare(
+          "UPDATE shops SET open_days = ?, open_time = ?, close_time = ?, slot_interval = ? WHERE id = ?",
+        )
+        .bind(
+          JSON.stringify(openDays),
+          openTime,
+          closeTime,
+          interval,
+          shop.id,
+        )
+        .run();
+
+      return Response.json({ ok: true });
+    }
+
+    if (b.action === "apply_month_hours") {
+      const month = String(b.month || "");
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return fail("月份格式不正確");
+      }
+
+      const openDays = parseOpenDays(shop.open_days);
+      const openTime = shop.open_time || DEFAULT_OPEN_TIME;
+      const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+
+      const startMins = timeToMinutes(openTime);
+      const endMins = timeToMinutes(closeTime);
+      if (startMins >= endMins) {
+        return fail("請先設定正確的營業時間");
+      }
+
+      const [year, mon] = month.split("-").map(Number);
+      const daysInMonth = new Date(year, mon, 0).getDate();
+      const nowStr = nowLocal();
+      const nowTs = Date.now();
+
+      const times: string[] = [];
+      for (let m = startMins; m < endMins; m += interval) {
+        times.push(minutesToTime(m));
+      }
+
+      const stmts = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dt = new Date(year, mon - 1, day);
+        if (!openDays.includes(dt.getDay())) continue;
+        const dateStr = `${month}-${String(day).padStart(2, "0")}`;
+        for (const t of times) {
+          if (`${dateStr}T${t}` <= nowStr) continue;
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?)",
+              )
+              .bind(crypto.randomUUID(), shop.id, dateStr, t, nowTs),
+          );
+        }
+      }
+
+      // Close any existing open slots in this month that fall on closed days or outside business hours
+      const existingOpen = await db()
+        .prepare(
+          "SELECT id, date, time FROM slots WHERE shop_id = ? AND date LIKE ? AND status = 'open'",
+        )
+        .bind(shop.id, month + "-%")
+        .all<{ id: string; date: string; time: string }>();
+
+      for (const row of existingOpen.results) {
+        const [ry, rm, rd] = row.date.split("-").map(Number);
+        const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
+        const tMins = timeToMinutes(row.time);
+        const outsideHours = tMins < startMins || tMins >= endMins;
+        if (!openDays.includes(dayOfWeek) || outsideHours) {
+          stmts.push(
+            db()
+              .prepare(
+                "UPDATE slots SET status = 'closed', updated = ? WHERE id = ? AND shop_id = ? AND status = 'open'",
+              )
+              .bind(nowTs, row.id, shop.id),
+          );
+        }
+      }
+
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+        await db().batch(stmts.slice(i, i + CHUNK_SIZE));
+      }
+
+      return Response.json({ ok: true, count: stmts.length });
+    }
+
     if (b.action === "save_services") {
+      const rawCats = Array.isArray(b.categories) ? b.categories : [];
+      const cleanedCats: { id: string; name: string }[] = [];
+      const catIdSet = new Set<string>();
+
+      for (const c of rawCats) {
+        if (!c || typeof c !== "object") continue;
+        const name = String(c.name || "").trim();
+        if (!name) continue;
+        if (name.length > 40) return fail("類別名稱限 40 字內");
+        const id =
+          typeof c.id === "string" && c.id.trim()
+            ? c.id.trim()
+            : crypto.randomUUID();
+        if (catIdSet.has(id)) continue;
+        catIdSet.add(id);
+        cleanedCats.push({ id, name });
+      }
+
+      if (!cleanedCats.length) {
+        return fail("請至少建立一個服務類別");
+      }
+      if (cleanedCats.length > 20) {
+        return fail("類別數量上限為 20 個");
+      }
+
       const rawList = Array.isArray(b.services) ? b.services : [];
-      const cleaned: { id: string; name: string; duration_minutes: number }[] = [];
+      const cleanedServices: {
+        id: string;
+        category_id: string;
+        name: string;
+        duration_minutes: number;
+        price: number | null;
+      }[] = [];
 
       for (const item of rawList) {
         if (!item || typeof item !== "object") continue;
@@ -302,34 +560,81 @@ export async function POST(req: Request) {
         const duration = Number(item.duration_minutes);
         if (!name) continue;
         if (name.length > 50) return fail("項目名稱限 50 字內");
-        if (!Number.isInteger(duration) || duration < 60 || duration > 480) {
-          return fail("項目時間需介於 1 小時至 8 小時之間（60～480 分鐘）");
+        if (
+          !Number.isInteger(duration) ||
+          duration < 15 ||
+          duration > 480 ||
+          duration % 15 !== 0
+        ) {
+          return fail("項目時間需為 15 分鐘的倍數（15～480 分鐘）");
         }
-        cleaned.push({
+        const categoryId =
+          typeof item.category_id === "string" && catIdSet.has(item.category_id)
+            ? item.category_id
+            : cleanedCats[0].id;
+
+        let price: number | null = null;
+        if (
+          item.price !== null &&
+          item.price !== undefined &&
+          String(item.price).trim() !== ""
+        ) {
+          const parsedPrice = Number(item.price);
+          if (
+            !Number.isInteger(parsedPrice) ||
+            parsedPrice < 0 ||
+            parsedPrice > 999999
+          ) {
+            return fail("價格需為 0～999,999 的整數");
+          }
+          price = parsedPrice;
+        }
+
+        cleanedServices.push({
           id:
             typeof item.id === "string" && item.id.trim()
               ? item.id.trim()
               : crypto.randomUUID(),
+          category_id: categoryId,
           name,
           duration_minutes: duration,
+          price,
         });
       }
 
-      if (!cleaned.length) {
-        return fail("請至少新增一個項目");
+      if (!cleanedServices.length) {
+        return fail("請至少新增一個服務項目");
       }
-      if (cleaned.length > 30) {
-        return fail("項目數量上限為 30 個");
+      if (cleanedServices.length > 60) {
+        return fail("項目數量上限為 60 個");
       }
 
       await db().batch([
-        db().prepare("DELETE FROM services WHERE shop_id = ?").bind(shop.id),
-        ...cleaned.map((s, idx) =>
+        db()
+          .prepare("DELETE FROM service_categories WHERE shop_id = ?")
+          .bind(shop.id),
+        ...cleanedCats.map((c, idx) =>
           db()
             .prepare(
-              "INSERT INTO services (id, shop_id, name, duration_minutes, sort_order) VALUES (?, ?, ?, ?, ?)",
+              "INSERT INTO service_categories (id, shop_id, name, sort_order) VALUES (?, ?, ?, ?)",
             )
-            .bind(s.id, shop.id, s.name, s.duration_minutes, idx),
+            .bind(c.id, shop.id, c.name, idx),
+        ),
+        db().prepare("DELETE FROM services WHERE shop_id = ?").bind(shop.id),
+        ...cleanedServices.map((s, idx) =>
+          db()
+            .prepare(
+              "INSERT INTO services (id, shop_id, category_id, name, duration_minutes, price, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(
+              s.id,
+              shop.id,
+              s.category_id,
+              s.name,
+              s.duration_minutes,
+              s.price,
+              idx,
+            ),
         ),
       ]);
 
@@ -366,28 +671,56 @@ export async function POST(req: Request) {
       const times = [
         ...new Set<string>(Array.isArray(b.times) ? b.times : []),
       ];
-      if (!times.length || times.length > 24) {
-        return fail("請輸入 1–24 個時間");
+      if (!times.length || times.length > 48) {
+        return fail("請輸入 1–48 個時間");
       }
       if (
         times.some(
-          (t) =>
-            !/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ||
-            date + "T" + t <= nowLocal(),
+          (t) => !validTime(t) || date + "T" + t <= nowLocal(),
         )
       ) {
         return fail("請選擇未來的有效時間");
       }
 
+      const nowTs = Date.now();
       await db().batch(
         times.map((t) =>
           db()
             .prepare(
-              "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?)",
+              "INSERT INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', updated = excluded.updated WHERE slots.status = 'closed'",
             )
-            .bind(crypto.randomUUID(), shop.id, date, t, Date.now()),
+            .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
         ),
       );
+      return Response.json({ ok: true });
+    }
+
+    if (b.action === "toggle_slot") {
+      const slotId = String(b.slotId || "");
+      const r = await db()
+        .prepare(
+          "UPDATE slots SET status = CASE WHEN status = 'open' THEN 'closed' ELSE 'open' END, updated = ? WHERE id = ? AND shop_id = ? AND status IN ('open', 'closed')",
+        )
+        .bind(Date.now(), slotId, shop.id)
+        .run();
+
+      if (!r.meta.changes) {
+        return fail("時段狀態已更新，請重新整理", 409);
+      }
+      return Response.json({ ok: true });
+    }
+
+    if (b.action === "close_day") {
+      const date = String(b.date || "");
+      if (!validDate(date)) return fail("日期不正確");
+
+      await db()
+        .prepare(
+          "UPDATE slots SET status = 'closed', updated = ? WHERE shop_id = ? AND date = ? AND status = 'open'",
+        )
+        .bind(Date.now(), shop.id, date)
+        .run();
+
       return Response.json({ ok: true });
     }
 

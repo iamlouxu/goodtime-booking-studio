@@ -52,13 +52,26 @@ type Shop = {
   description: string;
   theme?: string | null;
   avatar?: string | null;
+  open_days?: string | null;
+  open_time?: string | null;
+  close_time?: string | null;
+  slot_interval?: number | null;
+};
+
+type ServiceCategory = {
+  id: string;
+  shop_id?: string;
+  name: string;
+  sort_order?: number;
 };
 
 type ServiceItem = {
   id: string;
   shop_id?: string;
+  category_id?: string | null;
   name: string;
   duration_minutes: number;
+  price?: number | null;
   sort_order?: number;
 };
 
@@ -69,6 +82,87 @@ function formatDuration(minutes: number): string {
   if (h > 0 && m > 0) return `${h} 小時 ${m} 分鐘`;
   if (h > 0) return `${h} 小時`;
   return `${m} 分鐘`;
+}
+
+function formatPrice(price?: number | null): string {
+  if (price === null || price === undefined) return '';
+  return `NT$ ${price.toLocaleString()}`;
+}
+
+function timeToMinutes(t: string): number {
+  const [hh, mm] = t.split(':').map(Number);
+  return hh * 60 + mm;
+}
+
+function minutesToTime(mins: number): string {
+  const clamped = Math.min(Math.max(0, mins), 23 * 60 + 59);
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function parseOpenDays(raw?: string | null): number[] {
+  if (!raw) return [2, 3, 4, 5, 6, 0];
+  try {
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      return arr
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    }
+  } catch {}
+  return [2, 3, 4, 5, 6, 0];
+}
+
+function canBookStartSlot(
+  slot: Slot,
+  durationMinutes: number,
+  daySlots: Slot[],
+  interval: number,
+  nowStr: string,
+): boolean {
+  if (slot.status !== 'open' || `${slot.date}T${slot.time}` <= nowStr) {
+    return false;
+  }
+  const safeInterval = interval > 0 ? interval : 15;
+  const dur = durationMinutes > 0 ? durationMinutes : safeInterval;
+  const startMins = timeToMinutes(slot.time);
+  const endMins = startMins + dur;
+  if (endMins > 24 * 60) return false;
+
+  const openSet = new Set(
+    daySlots.filter((s) => s.status === 'open').map((s) => s.time),
+  );
+  for (let m = startMins; m < endMins; m += safeInterval) {
+    if (!openSet.has(minutesToTime(m))) return false;
+  }
+  return true;
+}
+
+function mergeOpenRanges(times: string[], interval: number): string[] {
+  if (!times.length) return [];
+  const safeInterval = interval > 0 ? interval : 15;
+  const mins = [...new Set(times.map(timeToMinutes))].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = mins[0];
+  let prev = mins[0];
+  for (let i = 1; i < mins.length; i++) {
+    if (mins[i] - prev === safeInterval) {
+      prev = mins[i];
+    } else {
+      const endMins = prev + safeInterval;
+      ranges.push(
+        `${minutesToTime(start)}–${endMins >= 24 * 60 ? '24:00' : minutesToTime(endMins)}`,
+      );
+      start = mins[i];
+      prev = mins[i];
+    }
+  }
+  const endMins = prev + safeInterval;
+  ranges.push(
+    `${minutesToTime(start)}–${endMins >= 24 * 60 ? '24:00' : minutesToTime(endMins)}`,
+  );
+  return ranges;
 }
 
 async function compressAvatarImage(file: File): Promise<string> {
@@ -367,18 +461,11 @@ const tabBreadcrumbLabels: Record<TabKey, string> = {
   settings: '工作室品牌設定',
 };
 
-const tabHeadings: Record<TabKey, string> = {
-  calendar: '把每個美好時刻，安排妥當。',
-  requests: '每一份期待，都值得回應。',
-  poster: '你的空檔，也可以很好看。',
-  settings: '讓客人一眼認出你。',
-};
-
 const tabDescriptions: Record<TabKey, string> = {
-  calendar: '預約、空檔與日常，在這裡一目了然。',
-  requests: '確認客人的預約，讓下一次相遇如期而至。',
-  poster: '選一張喜歡的照片，讓月曆成為下一篇貼文。',
-  settings: '設定工作室資訊、專屬預約連結與品牌主題配色。',
+  calendar: '整合預約與空檔，清楚掌握行程',
+  requests: '集中查看申請，快速確認預約',
+  poster: '自動帶入空檔，一鍵生成預約時刻表',
+  settings: '設定品牌資訊、專屬預約連結與配色',
 };
 
 const actionMessages: Record<string, string> = {
@@ -410,6 +497,45 @@ function changeMonth(m: string, d: number) {
   const [y, mo] = m.split('-').map(Number);
   const dt = new Date(y, mo - 1 + d, 1);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Formats YYYY-MM-DD as "MM/DD 週X" for table date cells. */
+function formatSlotDate(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const wd = weekdays[new Date(y, m - 1, d).getDay()];
+  return `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')} 週${wd}`;
+}
+
+const DEFAULT_CONFIRM_TEMPLATE = `{姓名} 您好，已為您保留預約！
+
+日期｜{日期}
+時間｜{時間}
+
+當天再麻煩您準時抵達，期待見到您！`;
+
+function formatConfirmDate(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const wd = weekdays[new Date(y, m - 1, d).getDay()];
+  return `${m}/${d}（${wd}）`;
+}
+
+function renderConfirmMessage(template: string, slot: Slot) {
+  return template
+    .replaceAll('{姓名}', slot.customer || '貴賓')
+    .replaceAll('{日期}', formatConfirmDate(slot.date))
+    .replaceAll('{時間}', slot.time);
+}
+
+function extractConfirmTemplate(text: string, slot: Slot) {
+  let tpl = text;
+  if (slot.customer) {
+    tpl = tpl.replaceAll(slot.customer, '{姓名}');
+  }
+  tpl = tpl.replaceAll(formatConfirmDate(slot.date), '{日期}');
+  tpl = tpl.replaceAll(slot.time, '{時間}');
+  return tpl;
 }
 
 function Brand() {
@@ -472,12 +598,16 @@ function Calendar({
   selected,
   onSelect,
   customer = false,
+  serviceDuration = 0,
+  slotInterval = 15,
 }: {
   month: string;
   slots: Slot[];
   selected: string;
   onSelect: (s: string) => void;
   customer?: boolean;
+  serviceDuration?: number;
+  slotInterval?: number;
 }) {
   const now = twNow();
   const today = dateNow();
@@ -492,10 +622,15 @@ function Calendar({
         {days(month).map((d, i) => {
           if (!d) return <div className="day blank" key={'blank' + i} />;
           const allForDay = slots.filter((s) => s.date === d);
-          const open = allForDay.filter(
-            (s) => s.status === 'open' && s.date + 'T' + s.time > now,
+          const open = allForDay.filter((s) =>
+            canBookStartSlot(s, serviceDuration, allForDay, slotInterval, now),
           );
-          const list = customer ? open : allForDay;
+          const ownerPriority = [...allForDay].sort((a, b) => {
+            const rank = (st: string) =>
+              st === 'pending' ? 0 : st === 'booked' ? 1 : st === 'open' ? 2 : 3;
+            return rank(a.status) - rank(b.status) || a.time.localeCompare(b.time);
+          });
+          const list = customer ? open : ownerPriority;
           return (
             <button
               type="button"
@@ -603,116 +738,306 @@ function Welcome() {
   );
 }
 
-function ServiceSelect({
-  services,
-  value,
-  onChange,
+function BusinessHoursCard({
+  shop,
+  busy,
+  onSave,
 }: {
-  services: ServiceItem[];
-  value: string;
-  onChange: (id: string) => void;
+  shop: Shop;
+  busy: boolean;
+  onSave: (payload: {
+    open_days: number[];
+    open_time: string;
+    close_time: string;
+    slot_interval: number;
+  }) => Promise<void>;
 }) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const selectedService =
-    services.find((s) => s.id === value) || services[0] || null;
+  const [openDays, setOpenDays] = useState<number[]>(() =>
+    parseOpenDays(shop.open_days),
+  );
+  const [openTime, setOpenTime] = useState(shop.open_time || '09:00');
+  const [closeTime, setCloseTime] = useState(shop.close_time || '17:00');
+  const [interval, setInterval] = useState(shop.slot_interval || 15);
 
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: MouseEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+  const timeOptions = Array.from({ length: 36 }, (_, i) => {
+    const mins = 6 * 60 + i * 30;
+    return minutesToTime(mins);
+  });
+
+  const dayOrder = [1, 2, 3, 4, 5, 6, 0];
+
+  function toggleDay(day: number) {
+    setOpenDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day],
+    );
+  }
 
   return (
-    <div
-      className={`duration-select service-select ${open ? 'is-open' : ''}`}
-      ref={wrapRef}
-    >
-      <button
-        type="button"
-        className="duration-select-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+    <section className="card settings-card hours-settings-card">
+      <h2>營業時間設定</h2>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          await onSave({
+            open_days: openDays,
+            open_time: openTime,
+            close_time: closeTime,
+            slot_interval: interval,
+          });
+        }}
       >
-        <span>
-          {selectedService
-            ? `${selectedService.name}（${formatDuration(selectedService.duration_minutes)}）`
-            : '請選擇預約項目'}
-        </span>
-        <ChevronDown size={15} className="duration-select-arrow" />
-      </button>
-      {open && (
-        <div className="duration-select-menu" role="listbox">
-          {services.map((svc) => {
-            const active = svc.id === (selectedService?.id || value);
-            return (
-              <button
-                type="button"
-                role="option"
-                aria-selected={active}
-                key={svc.id}
-                className={`duration-select-option ${active ? 'active' : ''}`}
-                onClick={() => {
-                  onChange(svc.id);
-                  setOpen(false);
-                }}
-              >
-                <span>
-                  {svc.name}（{formatDuration(svc.duration_minutes)}）
-                </span>
-                {active && <Check size={14} />}
-              </button>
-            );
-          })}
+        <div className="hours-field">
+          <span className="hours-label">固定營業日</span>
+          <div className="weekday-pills">
+            {dayOrder.map((d) => {
+              const active = openDays.includes(d);
+              return (
+                <button
+                  type="button"
+                  key={d}
+                  className={`weekday-pill ${active ? 'active' : ''}`}
+                  onClick={() => toggleDay(d)}
+                  aria-pressed={active}
+                >
+                  週{weekdays[d]}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
+
+        <div className="hours-row">
+          <label>
+            開始時間
+            <select
+              value={openTime}
+              onChange={(e) => setOpenTime(e.target.value)}
+            >
+              {timeOptions.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            打烊時間
+            <select
+              value={closeTime}
+              onChange={(e) => setCloseTime(e.target.value)}
+            >
+              {timeOptions.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            時段間隔
+            <select
+              value={interval}
+              onChange={(e) => setInterval(Number(e.target.value))}
+            >
+              <option value={15}>15 分鐘</option>
+              <option value={30}>30 分鐘</option>
+              <option value={60}>60 分鐘</option>
+            </select>
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={busy || !openDays.length}
+        >
+          儲存營業時間 <Check size={16} />
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function ServiceAccordionList({
+  categories,
+  services,
+  selectedId,
+  onSelect,
+}: {
+  categories: ServiceCategory[];
+  services: ServiceItem[];
+  selectedId: string;
+  onSelect: (serviceId: string) => void;
+}) {
+  const grouped = (() => {
+    const groups: { id: string; name: string; items: ServiceItem[] }[] = [];
+    const usedIds = new Set<string>();
+    for (const cat of categories) {
+      const items = services.filter((s) => s.category_id === cat.id);
+      if (items.length) {
+        groups.push({ id: cat.id, name: cat.name, items });
+        items.forEach((it) => usedIds.add(it.id));
+      }
+    }
+    const uncategorized = services.filter((s) => !usedIds.has(s.id));
+    if (uncategorized.length) {
+      groups.push({ id: '__other', name: '其他項目', items: uncategorized });
+    }
+    return groups;
+  })();
+
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  return (
+    <div className="service-accordion-list">
+      {grouped.map((group) => {
+        const isOpen = !!expanded[group.id];
+        return (
+          <div className="service-accordion" key={group.id}>
+            <button
+              type="button"
+              className="service-accordion-trigger"
+              aria-expanded={isOpen}
+              onClick={() =>
+                setExpanded((prev) => ({
+                  ...prev,
+                  [group.id]: !prev[group.id],
+                }))
+              }
+            >
+              <span>{group.name}</span>
+              <ChevronDown
+                size={16}
+                className={`service-accordion-arrow ${isOpen ? 'open' : ''}`}
+              />
+            </button>
+            {isOpen && (
+              <div className="service-accordion-items">
+                {group.items.map((svc) => {
+                  const active = svc.id === selectedId;
+                  return (
+                    <button
+                      type="button"
+                      key={svc.id}
+                      className={`service-pick-card ${active ? 'active' : ''}`}
+                      onClick={() => onSelect(svc.id)}
+                    >
+                      <div className="service-pick-info">
+                        <strong>{svc.name}</strong>
+                        <span className="service-pick-meta">
+                          <Clock3 size={13} />
+                          {formatDuration(svc.duration_minutes)}
+                          {svc.price !== null &&
+                            svc.price !== undefined && (
+                              <em>{formatPrice(svc.price)}</em>
+                            )}
+                        </span>
+                      </div>
+                      {active && (
+                        <span className="service-pick-check">
+                          <Check size={14} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 function ServicesSettingsCard({
+  categories,
   services,
   busy,
   onSave,
 }: {
+  categories: ServiceCategory[];
   services: ServiceItem[];
   busy: boolean;
-  onSave: (list: { id: string; name: string; duration_minutes: number }[]) => Promise<void>;
+  onSave: (payload: {
+    categories: { id: string; name: string }[];
+    services: {
+      id: string;
+      category_id: string;
+      name: string;
+      duration_minutes: number;
+      price: number | null;
+    }[];
+  }) => Promise<void>;
 }) {
+  const [cats, setCats] = useState<{ id: string; name: string }[]>(() =>
+    categories.length
+      ? categories.map((c) => ({ id: c.id, name: c.name }))
+      : [{ id: 'cat-default', name: '一般項目' }],
+  );
+  const [newCatName, setNewCatName] = useState('');
   const [rows, setRows] = useState<
-    { id: string; name: string; duration_minutes: number }[]
-  >(() =>
-    services.length
+    {
+      id: string;
+      category_id: string;
+      name: string;
+      duration_minutes: number;
+      price: string;
+    }[]
+  >(() => {
+    const fallbackCatId = categories[0]?.id || 'cat-default';
+    return services.length
       ? services.map((s) => ({
           id: s.id,
+          category_id:
+            s.category_id && categories.some((c) => c.id === s.category_id)
+              ? s.category_id
+              : fallbackCatId,
           name: s.name,
-          duration_minutes: Math.max(60, s.duration_minutes),
+          duration_minutes: Math.max(15, s.duration_minutes),
+          price:
+            s.price !== null && s.price !== undefined ? String(s.price) : '',
         }))
-      : [{ id: 'new-1', name: '', duration_minutes: 60 }],
-  );
+      : [
+          {
+            id: 'new-1',
+            category_id: fallbackCatId,
+            name: '',
+            duration_minutes: 60,
+            price: '',
+          },
+        ];
+  });
 
-  function addMinutes(idx: number, delta: number) {
+  function addCategory() {
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+    const id = 'cat-' + Date.now();
+    setCats((prev) => [...prev, { id, name: trimmed }]);
+    setNewCatName('');
+  }
+
+  function removeCategory(catId: string) {
+    if (cats.length <= 1) return;
+    const nextCats = cats.filter((c) => c.id !== catId);
+    const fallback = nextCats[0].id;
+    setCats(nextCats);
     setRows((prev) =>
-      prev.map((r, i) =>
-        i === idx
+      prev.map((r) =>
+        r.category_id === catId ? { ...r, category_id: fallback } : r,
+      ),
+    );
+  }
+
+  function addMinutes(id: string, delta: number) {
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === id
           ? {
               ...r,
               duration_minutes: Math.min(
                 480,
-                Math.max(60, r.duration_minutes + delta),
+                Math.max(15, r.duration_minutes + delta),
               ),
             }
           : r,
@@ -722,123 +1047,238 @@ function ServicesSettingsCard({
 
   return (
     <section className="card settings-card services-settings-card">
-      <span className="eyebrow">STUDIO SERVICES</span>
-      <h2>項目與時間設定</h2>
-      <p className="muted">
-        設定工作室提供的項目與時間（最少 1 小時，最多 8 小時），至少需保留一個項目。
-      </p>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const valid = rows.filter((r) => r.name.trim());
-          if (!valid.length) return;
-          await onSave(valid);
-        }}
-      >
-        <div className="service-cards-list">
-          {rows.map((item, idx) => (
-            <div className="service-item-card" key={item.id}>
-              <div className="service-item-top">
-                <div className="service-item-name">
-                  <span>項目名稱</span>
-                  <input
-                    type="text"
-                    maxLength={50}
-                    required={idx === 0}
-                    placeholder="例如：單色凝膠、造型設計"
-                    value={item.name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRows((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, name: val } : r,
-                        ),
-                      );
-                    }}
-                  />
-                </div>
-                {rows.length > 1 && (
-                  <button
-                    type="button"
-                    className="icon-btn service-remove-btn"
-                    aria-label="刪除此項目"
-                    title="刪除此項目"
-                    onClick={() =>
-                      setRows((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                  >
-                    <X size={15} />
-                  </button>
-                )}
-              </div>
+      <h2>類別與項目設定</h2>
 
-              <div className="service-time-block">
-                <span className="service-time-label">花費時間</span>
-                <div className="service-time-box">
-                  <strong>{formatDuration(item.duration_minutes)}</strong>
-                  {item.duration_minutes > 60 && (
-                    <button
-                      type="button"
-                      className="service-reset-btn"
-                      onClick={() =>
-                        setRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx ? { ...r, duration_minutes: 60 } : r,
-                          ),
-                        )
-                      }
-                    >
-                      <RotateCcw size={12} />
-                      重置 1 小時
-                    </button>
-                  )}
-                </div>
-                <div className="service-time-pills">
-                  <button
-                    type="button"
-                    disabled={item.duration_minutes >= 480}
-                    onClick={() => addMinutes(idx, 60)}
-                  >
-                    + 1 小時
-                  </button>
-                  <button
-                    type="button"
-                    disabled={item.duration_minutes >= 480}
-                    onClick={() => addMinutes(idx, 30)}
-                  >
-                    + 30 分
-                  </button>
-                  <button
-                    type="button"
-                    disabled={item.duration_minutes >= 480}
-                    onClick={() => addMinutes(idx, 10)}
-                  >
-                    + 10 分
-                  </button>
-                </div>
-              </div>
+      <div className="category-manager">
+        <span className="hours-label">設定類別</span>
+        <div className="category-chips">
+          {cats.map((c) => (
+            <div className="category-chip" key={c.id}>
+              <input
+                type="text"
+                maxLength={40}
+                value={c.name}
+                aria-label="類別名稱"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCats((prev) =>
+                    prev.map((item) =>
+                      item.id === c.id ? { ...item, name: val } : item,
+                    ),
+                  );
+                }}
+              />
+              {cats.length > 1 && (
+                <button
+                  type="button"
+                  aria-label="刪除類別"
+                  onClick={() => removeCategory(c.id)}
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
           ))}
         </div>
-        <button
-          type="button"
-          className="btn dashed service-add-row-btn"
-          onClick={() =>
-            setRows((prev) => [
-              ...prev,
-              {
-                id: 'new-' + Date.now() + '-' + prev.length,
-                name: '',
-                duration_minutes: 60,
-              },
-            ])
-          }
-        >
-          <Plus size={16} />
-          新增一項
-        </button>
+        <div className="category-add-row">
+          <input
+            type="text"
+            maxLength={40}
+            placeholder="新增類別名稱（例如：卸甲、護髮）"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addCategory();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={addCategory}
+            disabled={!newCatName.trim()}
+          >
+            <Plus size={15} />
+            新增類別
+          </button>
+        </div>
+      </div>
+
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const validCats = cats
+            .map((c) => ({ ...c, name: c.name.trim() }))
+            .filter((c) => c.name);
+          if (!validCats.length) return;
+          const validRows = rows
+            .filter((r) => r.name.trim())
+            .map((r) => ({
+              id: r.id,
+              category_id: validCats.some((c) => c.id === r.category_id)
+                ? r.category_id
+                : validCats[0].id,
+              name: r.name.trim(),
+              duration_minutes: r.duration_minutes,
+              price: r.price.trim() === '' ? null : Number(r.price),
+            }));
+          if (!validRows.length) return;
+          await onSave({ categories: validCats, services: validRows });
+        }}
+      >
+        <div className="category-sections">
+          {cats.map((cat) => {
+            const catItems = rows.filter((r) => r.category_id === cat.id);
+            return (
+              <div className="category-section" key={cat.id}>
+                <div className="category-section-head">
+                  <strong>{cat.name || '未命名類別'}</strong>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() =>
+                      setRows((prev) => [
+                        ...prev,
+                        {
+                          id: 'new-' + Date.now() + '-' + prev.length,
+                          category_id: cat.id,
+                          name: '',
+                          duration_minutes: 60,
+                          price: '',
+                        },
+                      ])
+                    }
+                  >
+                    <Plus size={14} /> 新增細項
+                  </button>
+                </div>
+                <div className="service-cards-list">
+                  {catItems.map((item) => (
+                    <div className="service-item-card" key={item.id}>
+                      <div className="service-item-top">
+                        <div className="service-item-fields">
+                          <div className="service-item-name">
+                            <span>項目名稱</span>
+                            <input
+                              type="text"
+                              maxLength={50}
+                              placeholder="例如：單色凝膠"
+                              value={item.name}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === item.id ? { ...r, name: val } : r,
+                                  ),
+                                );
+                              }}
+                            />
+                          </div>
+                          <div className="service-item-price">
+                            <span>價目（選填）</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999999}
+                              step={1}
+                              placeholder="NT$"
+                              value={item.price}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === item.id ? { ...r, price: val } : r,
+                                  ),
+                                );
+                              }}
+                            />
+                          </div>
+                        </div>
+                        {rows.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn service-remove-btn"
+                            aria-label="刪除此項目"
+                            onClick={() =>
+                              setRows((prev) =>
+                                prev.filter((r) => r.id !== item.id),
+                              )
+                            }
+                          >
+                            <X size={15} />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="service-time-block">
+                        <span className="service-time-label">所需時長</span>
+                        <div className="service-time-box">
+                          <strong>{formatDuration(item.duration_minutes)}</strong>
+                          {item.duration_minutes !== 60 && (
+                            <button
+                              type="button"
+                              className="service-reset-btn"
+                              onClick={() =>
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === item.id
+                                      ? { ...r, duration_minutes: 60 }
+                                      : r,
+                                  ),
+                                )
+                              }
+                            >
+                              <RotateCcw size={12} />
+                              設為 1 小時
+                            </button>
+                          )}
+                        </div>
+                        <div className="service-time-pills">
+                          <button
+                            type="button"
+                            disabled={item.duration_minutes <= 15}
+                            onClick={() => addMinutes(item.id, -15)}
+                          >
+                            - 15 分
+                          </button>
+                          <button
+                            type="button"
+                            disabled={item.duration_minutes >= 480}
+                            onClick={() => addMinutes(item.id, 15)}
+                          >
+                            + 15 分
+                          </button>
+                          <button
+                            type="button"
+                            disabled={item.duration_minutes >= 480}
+                            onClick={() => addMinutes(item.id, 30)}
+                          >
+                            + 30 分
+                          </button>
+                          <button
+                            type="button"
+                            disabled={item.duration_minutes >= 480}
+                            onClick={() => addMinutes(item.id, 60)}
+                          >
+                            + 1 小時
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {!catItems.length && (
+                    <p className="category-empty-hint">此類別尚未新增細項</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
         <button type="submit" className="btn primary" disabled={busy}>
-          儲存項目設定 <Check size={16} />
+          儲存類別與項目 <Check size={16} />
         </button>
       </form>
     </section>
@@ -857,6 +1297,7 @@ export default function Studio({
   const [selected, setSelected] = useState(() => dateNow());
   const [shop, setShop] = useState<Shop | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -864,11 +1305,16 @@ export default function Studio({
   const [tab, setTab] = useState<TabKey>('calendar');
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState(false);
-  const [timeInput, setTimeInput] = useState('10:00, 14:00, 16:00');
+  const [timeInput, setTimeInput] = useState('18:00, 18:15, 18:30, 18:45');
   const [newName, setNewName] = useState('我的美甲工作室');
   const [pick, setPick] = useState<Slot | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [success, setSuccess] = useState<{ bookingId: string } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    slot: Slot;
+    text: string;
+  } | null>(null);
   const [lastSync, setLastSync] = useState('');
   const [requestFilter, setRequestFilter] = useState('pending');
   const [theme, setTheme] = useState<ThemeColors>(DEFAULT_THEME);
@@ -876,6 +1322,9 @@ export default function Studio({
   const loading = useRef(false);
   const monthRef = useRef(month);
   const editingThemeRef = useRef(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const timesSectionRef = useRef<HTMLDivElement>(null);
+  const formSectionRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     const cacheKey = `goodtime_theme_${shopId || 'owner'}`;
@@ -905,13 +1354,19 @@ export default function Studio({
         error?: string;
         shop: Shop | null;
         slots: Slot[];
+        categories?: ServiceCategory[];
         services?: ServiceItem[];
       };
       if (!r.ok) throw Error(j.error || '讀取失敗');
       if (monthRef.current !== month) return;
       setShop(j.shop);
       setSlots(j.slots);
-      setServices(Array.isArray(j.services) ? j.services : []);
+      setCategories(Array.isArray(j.categories) ? j.categories : []);
+      const nextServices = Array.isArray(j.services) ? j.services : [];
+      setServices(nextServices);
+      setSelectedServiceId((prev) =>
+        prev && nextServices.some((s) => s.id === prev) ? prev : '',
+      );
       if (j.shop && !editingThemeRef.current) {
         const nextTheme = parseShopTheme(j.shop.theme);
         setTheme((prev) =>
@@ -961,6 +1416,53 @@ export default function Studio({
     }
   }, [toast]);
 
+  const scrollAnimRef = useRef<number | null>(null);
+
+  const smoothScrollSheetTo = useCallback((target: HTMLElement | null) => {
+    const sheet = sheetRef.current;
+    if (!sheet || !target) return;
+    if (scrollAnimRef.current !== null) {
+      cancelAnimationFrame(scrollAnimRef.current);
+    }
+    const startTop = sheet.scrollTop;
+    const maxScroll = Math.max(0, sheet.scrollHeight - sheet.clientHeight);
+    const endTop = Math.min(maxScroll, Math.max(0, target.offsetTop - 16));
+    const distance = endTop - startTop;
+    if (Math.abs(distance) < 2) return;
+
+    const duration = 420;
+    const startTime = performance.now();
+    const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+    const step = (nowTs: number) => {
+      const elapsed = nowTs - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      sheet.scrollTop = startTop + distance * easeOutCubic(progress);
+      if (progress < 1) {
+        scrollAnimRef.current = requestAnimationFrame(step);
+      } else {
+        scrollAnimRef.current = null;
+      }
+    };
+    scrollAnimRef.current = requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    if (!dateSheetOpen || !selectedServiceId || pick || success) return;
+    const id = requestAnimationFrame(() => {
+      smoothScrollSheetTo(timesSectionRef.current);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [dateSheetOpen, selectedServiceId, pick, success, smoothScrollSheetTo]);
+
+  useEffect(() => {
+    if (!dateSheetOpen || !pick || success) return;
+    const id = requestAnimationFrame(() => {
+      smoothScrollSheetTo(formSectionRef.current);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [dateSheetOpen, pick, success, smoothScrollSheetTo]);
+
   async function act(body: ApiPayload, msg: string) {
     setBusy(true);
     try {
@@ -986,6 +1488,20 @@ export default function Studio({
     }
   }
 
+  function openConfirmMessageModal(slot: Slot) {
+    let tpl = DEFAULT_CONFIRM_TEMPLATE;
+    try {
+      const saved = localStorage.getItem(
+        `goodtime_confirm_tpl_${shop?.id || 'owner'}`,
+      );
+      if (saved && saved.trim()) tpl = saved;
+    } catch {}
+    setConfirmModal({
+      slot,
+      text: renderConfirmMessage(tpl, slot),
+    });
+  }
+
   function editMonth(m: string) {
     monthRef.current = m;
     setMonth(m);
@@ -997,11 +1513,22 @@ export default function Studio({
   if (!signedIn && !customer) return <Welcome />;
 
   const now = twNow();
-  const selectedSlots = slots.filter(
-    (s) =>
-      s.date === selected &&
-      (!customer || (s.status === 'open' && s.date + 'T' + s.time > now)),
-  );
+  const slotInterval = shop?.slot_interval || 15;
+  const activeService =
+    services.find((s) => s.id === selectedServiceId) || null;
+  const activeServiceDuration = activeService?.duration_minutes || slotInterval;
+  const daySlotsForSelected = slots.filter((s) => s.date === selected);
+  const selectedSlots = customer
+    ? daySlotsForSelected.filter((s) =>
+        canBookStartSlot(
+          s,
+          activeServiceDuration,
+          daySlotsForSelected,
+          slotInterval,
+          now,
+        ),
+      )
+    : daySlotsForSelected;
   const futureOpen = slots.filter(
     (s) => s.status === 'open' && s.date + 'T' + s.time > now,
   );
@@ -1048,7 +1575,6 @@ export default function Studio({
         <Brand />
         {notice}
         <div className="setup-card">
-          <span className="eyebrow">WELCOME TO YOUR LITTLE STUDIO</span>
           <Flower2 size={52} strokeWidth={1.2} />
           <h1>
             美好的開始，
@@ -1113,32 +1639,17 @@ export default function Studio({
                 className="booking-hero-avatar"
               />
             )}
-            <span className="eyebrow">A MOMENT JUST FOR YOU</span>
             <h1>{shop.name}</h1>
             <span className="subtle-chip">
               選擇時間 · 留下資料 · 等待店家確認
             </span>
           </div>
         </div>
-        <div className="ribbon-ticker">
-          <span className="ribbon-zh">從空檔到見面，中間只差一個預約連結</span>
-          <span className="ribbon-sep" aria-hidden="true">
-            ｜
-          </span>
-          <span className="ribbon-en">
-            <span>From an open slot to “See you then!”</span>
-            <span className="ribbon-dash" aria-hidden="true">
-              {' '}—{' '}
-            </span>
-            <span>all it takes is one booking link.</span>
-          </span>
-        </div>
-        <main className="booking-layout">
+        <main className="booking-layout booking-layout-single">
           <section className="card booking-calendar">
             <div className="section-top">
               <div>
-                <span className="step">01</span>
-                <h2>選一個剛剛好的日子</h2>
+                <h2>選擇預約日期</h2>
               </div>
               <MonthSwitch month={month} setMonth={editMonth} />
             </div>
@@ -1146,180 +1657,211 @@ export default function Studio({
               month={month}
               slots={slots}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={(d) => {
+                setSelected(d);
+                setSelectedServiceId('');
+                setPick(null);
+                setSuccess(null);
+                setDateSheetOpen(true);
+              }}
               customer
+              serviceDuration={activeServiceDuration}
+              slotInterval={slotInterval}
             />
           </section>
-          <aside className="card booking-times">
-            <span className="step">02</span>
-            <h2>
-              {Number(selected.slice(5, 7))} 月 {Number(selected.slice(8))} 日
-            </h2>
-            <p className="muted">選擇你想預約的時間</p>
-            <div className="time-choices">
-              {selectedSlots.map((s) => {
-                const expired = s.date + 'T' + s.time <= now;
-                return (
+        </main>
+        <footer />
+        {dateSheetOpen && (
+          <div
+            className="bottom-sheet-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setDateSheetOpen(false);
+                setPick(null);
+                setSuccess(null);
+              }
+            }}
+          >
+            <div
+              ref={sheetRef}
+              className="bottom-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-label="預約時間與資料"
+            >
+              <div className="bottom-sheet-handle" />
+              {success && pick ? (
+                <div className="sheet-step sheet-success">
+                  <div className="success-head-row">
+                    <h3>預約申請已送出</h3>
+                    <CheckCircle2 size={26} />
+                  </div>
+                  <p className="success-meta">
+                    {shop.name}
+                    <br />
+                    {pick.date} · {pick.time}
+                    {activeService && (
+                      <>
+                        <br />
+                        {activeService.name}（
+                        {formatDuration(activeService.duration_minutes)}
+                        {activeService.price !== null &&
+                          activeService.price !== undefined &&
+                          ` · ${formatPrice(activeService.price)}`}
+                        ）
+                      </>
+                    )}
+                  </p>
+                  <p className="success-notice">
+                    送出後需待店家確認，我們將以官方 Line 聯繫您，謝謝！
+                  </p>
                   <button
                     type="button"
-                    className="time-choice"
-                    disabled={s.status !== 'open' || expired}
-                    key={s.id}
+                    className="btn primary sheet-full-btn"
                     onClick={() => {
-                      setPick(s);
-                      setSelectedServiceId(services[0]?.id || '');
+                      setDateSheetOpen(false);
+                      setPick(null);
                       setSuccess(null);
                     }}
                   >
-                    <b>{s.time}</b>
-                    <span>{expired ? '已過期' : statuses[s.status]}</span>
-                    {s.status === 'open' && !expired && (
-                      <ArrowUpRight size={15} />
-                    )}
+                    完成
                   </button>
-                );
-              })}
-            </div>
-            {!selectedSlots.length && (
-              <div className="empty">
-                <CalendarDays size={30} />
-                <p>這天還沒有開放時段</p>
-                <small>看看其他日期，找到你的美好時光。</small>
-              </div>
-            )}
-            <div className="booking-tip">
-              <CircleHelp size={18} />
-              <p>
-                送出後會先保留時段，待店家確認後才正式成立。店家將透過你留下的電話聯繫。
-              </p>
-            </div>
-          </aside>
-        </main>
-        <footer />
-        {pick && (
-          <Modal
-            title={
-              success ? '預約申請已送出' : '留下資料，為你保留時間'
-            }
-            onClose={() => {
-              setPick(null);
-              setSuccess(null);
-            }}
-          >
-            {success ? (
-              <div className="success">
-                <CheckCircle2 size={52} />
-                <h3>期待與你相遇。</h3>
-                <p>
-                  {shop.name}
-                  <br />
-                  {pick.date} · {pick.time}
-                  {(() => {
-                    const svc = services.find(
-                      (s) => s.id === (selectedServiceId || services[0]?.id),
-                    );
-                    return svc ? (
-                      <>
-                        <br />
-                        {svc.name}（{formatDuration(svc.duration_minutes)}）
-                      </>
-                    ) : null;
-                  })()}
-                </p>
-                <span className="status pending">待店家確認</span>
-                <p>請保留此畫面。店家確認後會透過電話聯繫你。</p>
-                <small>
-                  申請編號 {success.bookingId.slice(0, 8).toUpperCase()}
-                </small>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => {
-                    setPick(null);
-                    setSuccess(null);
-                  }}
-                >
-                  完成
-                </button>
-              </div>
-            ) : (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  try {
-                    const j = await act(
-                      {
-                        action: 'book',
-                        shopId: shop.id,
-                        slotId: pick.id,
-                        serviceId: selectedServiceId || services[0]?.id || '',
-                        name: f.get('name'),
-                        phone: f.get('phone'),
-                        note: f.get('note'),
-                      },
-                      '已送出預約申請',
-                    );
-                    if (j.bookingId) setSuccess({ bookingId: j.bookingId });
-                  } catch {
-                    await refresh();
-                  }
-                }}
-              >
-                <div className="booking-summary">
-                  <CalendarDays size={20} />
-                  {pick.date} <strong>{pick.time}</strong>
                 </div>
-                {services.length > 0 && (
-                  <div className="booking-field">
-                    <span className="booking-field-label">預約項目</span>
-                    <ServiceSelect
-                      services={services}
-                      value={selectedServiceId || services[0]?.id || ''}
-                      onChange={setSelectedServiceId}
-                    />
+              ) : (
+                <div className="sheet-step">
+                  <div className="sheet-head sheet-head-centered">
+                    <h3>
+                      {selected.slice(0, 4)}年{Number(selected.slice(5, 7))}月
+                      {Number(selected.slice(8))}號
+                    </h3>
+                    <button
+                      type="button"
+                      className="icon-btn sheet-close-btn"
+                      aria-label="關閉"
+                      onClick={() => {
+                        setDateSheetOpen(false);
+                        setPick(null);
+                      }}
+                    >
+                      <X size={18} />
+                    </button>
                   </div>
-                )}
-                <label>
-                  姓名 <span>（必填）</span>
-                  <input
-                    name="name"
-                    required
-                    maxLength={40}
-                    autoComplete="name"
-                    placeholder="請輸入你的姓名"
-                  />
-                </label>
-                <label>
-                  聯絡電話 <span>（必填）</span>
-                  <input
-                    name="phone"
-                    required
-                    type="tel"
-                    autoComplete="tel"
-                    maxLength={25}
-                    pattern="[+0-9()\-\s]{7,25}"
-                    placeholder="09xx xxx xxx"
-                  />
-                </label>
-                <label>
-                  備註 <span>（選填）</span>
-                  <textarea
-                    name="note"
-                    maxLength={500}
-                    placeholder="想做的款式、是否需要卸甲，或想告訴店家的事"
-                  />
-                </label>
-                <p className="privacy">
-                  聯絡資料僅提供此工作室處理預約，不會公開顯示。送出後仍需等待店家確認。
-                </p>
-                <button type="submit" disabled={busy} className="btn primary">
-                  {busy ? '送出中…' : '送出預約申請'}
-                  <ArrowRight size={17} />
-                </button>
-              </form>
-            )}
-          </Modal>
+
+                  {services.length > 0 && (
+                    <div className="sheet-service-field">
+                      <span className="sheet-field-label">預約項目</span>
+                      <div className="sheet-service-accordion">
+                        <ServiceAccordionList
+                          categories={categories}
+                          services={services}
+                          selectedId={selectedServiceId}
+                          onSelect={(id) => {
+                            setSelectedServiceId(id);
+                            setPick(null);
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {(services.length === 0 || !!activeService) && (
+                    <div
+                      ref={timesSectionRef}
+                      className="sheet-times-section sheet-reveal"
+                    >
+                      <span className="sheet-field-label">選擇時間</span>
+                      {selectedSlots.length > 0 ? (
+                        <div className="sheet-time-grid">
+                          {selectedSlots.map((s) => (
+                            <button
+                              type="button"
+                              className={`sheet-time-pill ${pick?.id === s.id ? 'active' : ''}`}
+                              key={s.id}
+                              onClick={() => {
+                                setPick(s);
+                                setSuccess(null);
+                              }}
+                            >
+                              {s.time}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="empty sheet-empty">
+                          <CalendarDays size={28} />
+                          <p>這天目前沒有可預約時段</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {pick && (
+                    <form
+                      ref={formSectionRef}
+                      className="sheet-form sheet-reveal"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const f = new FormData(e.currentTarget);
+                        try {
+                          const j = await act(
+                            {
+                              action: 'book',
+                              shopId: shop.id,
+                              slotId: pick.id,
+                              serviceId: activeService?.id || '',
+                              name: f.get('name'),
+                              phone: f.get('phone'),
+                            },
+                            '已送出預約申請',
+                          );
+                          if (j.bookingId) {
+                            setSuccess({ bookingId: j.bookingId });
+                          }
+                        } catch {
+                          await refresh();
+                        }
+                      }}
+                    >
+                      <label>
+                        <span className="sheet-label-row">
+                          姓名 <em>（必填）</em>
+                        </span>
+                        <input
+                          name="name"
+                          required
+                          maxLength={40}
+                          autoComplete="name"
+                          placeholder="請輸入你的姓名"
+                        />
+                      </label>
+                      <label>
+                        <span className="sheet-label-row">
+                          聯絡電話 <em>（必填）</em>
+                        </span>
+                        <input
+                          name="phone"
+                          required
+                          type="tel"
+                          autoComplete="tel"
+                          maxLength={25}
+                          pattern="[+0-9()\-\s]{7,25}"
+                          placeholder="09xx xxx xxx"
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="btn primary sheet-full-btn"
+                      >
+                        {busy ? '送出中…' : '送出預約申請'}
+                        <ArrowRight size={17} />
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     );
@@ -1337,7 +1879,6 @@ export default function Studio({
       {notice}
       <aside className="sidebar">
         <Brand />
-        <div className="nav-heading">MAIN MENU</div>
         <nav>
           {navItems.map((n) => (
             <button
@@ -1354,7 +1895,6 @@ export default function Studio({
             </button>
           ))}
         </nav>
-        <div className="nav-heading others-heading">OTHERS</div>
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
             <Link2 size={17} />
@@ -1383,14 +1923,11 @@ export default function Studio({
       <div className="main-shell">
         <main className="workspace">
           <div className="page-heading">
-            <div>
-              <span className="eyebrow">
-                {tab === 'poster'
-                  ? 'FROM YOUR CALENDAR · TO YOUR FEED'
-                  : 'STUDIO INSIGHTS DASHBOARD'}
-              </span>
-              <h1>{tabHeadings[tab]}</h1>
-              <p>{tabDescriptions[tab]}</p>
+            <div className="page-heading-mobile-brand">
+              <Brand />
+            </div>
+            <div className="page-heading-copy">
+              <h1>{tabDescriptions[tab]}</h1>
             </div>
             <div className="studio-badge">
               {shop.avatar ? (
@@ -1503,6 +2040,20 @@ export default function Studio({
                     <div className="toolbar-end">
                       <button
                         type="button"
+                        className="btn ghost apply-hours-btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(
+                            { action: 'apply_month_hours', month },
+                            `已套用營業時間開放 ${monthLabel(month)}`,
+                          )
+                        }
+                      >
+                        <Sparkles size={14} />
+                        套用營業時間開放本月
+                      </button>
+                      <button
+                        type="button"
                         className="text-btn"
                         onClick={() => {
                           editMonth(dateNow().slice(0, 7));
@@ -1511,7 +2062,6 @@ export default function Studio({
                       >
                         回到今天
                       </button>
-                      <span className="view-pill">{monthLabel(month)}</span>
                     </div>
                   </div>
                   <div className="legend">
@@ -1538,50 +2088,138 @@ export default function Studio({
 
                 <aside className="card day-panel">
                   <div className="day-panel-title">
-                    <span className="eyebrow">YOUR DAILY SCHEDULE</span>
                     <h2>{selected.replace(/-/g, ' / ')}</h2>
                     <p>
-                      {selectedSlots.length} 個時段 ·{' '}
                       {
-                        selectedSlots.filter((s) => s.status === 'pending')
-                          .length
+                        selectedSlots.filter((s) => s.status === 'open').length
                       }{' '}
-                      筆待確認
+                      格可約 ·{' '}
+                      {
+                        selectedSlots.filter(
+                          (s) => s.status === 'pending' || s.status === 'booked',
+                        ).length
+                      }{' '}
+                      筆預約
                     </p>
                   </div>
-                  <div className="slot-list">
-                    {selectedSlots.length ? (
-                      selectedSlots.map((s) => (
-                        <SlotRow
-                          key={s.id}
-                          slot={s}
-                          services={services}
-                          busy={busy}
-                          act={act}
-                        />
-                      ))
-                    ) : (
-                      <div className="empty">
-                        <CalendarDays size={32} strokeWidth={1.2} />
-                        <p>GOODTIME，從這一天開始。</p>
-                        <small>新增你可以接待客人的時間。</small>
-                      </div>
-                    )}
+
+                  <div className="day-panel-actions">
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={
+                        busy ||
+                        !selectedSlots.some((s) => s.status === 'open')
+                      }
+                      onClick={() =>
+                        void act(
+                          { action: 'close_day', date: selected },
+                          '已關閉當天剩餘空檔',
+                        )
+                      }
+                    >
+                      全天關閉
+                    </button>
+                    <button
+                      type="button"
+                      className="btn dashed"
+                      onClick={() => setModal(true)}
+                    >
+                      <Plus size={15} />
+                      臨時加開
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="btn dashed"
-                    onClick={() => setModal(true)}
-                  >
-                    <Plus size={16} />
-                    為這天新增時段
-                  </button>
-                  <div className="panel-note">
-                    <Sparkles size={15} />
-                    <p>
-                      客人送出預約後，這裡會自動更新。確認前，時段也會為他保留。
-                    </p>
-                  </div>
+
+                  {(() => {
+                    const toggleable = selectedSlots.filter(
+                      (s) => s.status === 'open' || s.status === 'closed',
+                    );
+                    const bookings = selectedSlots.filter(
+                      (s) => s.status === 'pending' || s.status === 'booked',
+                    );
+                    const hourMap = new Map<string, Slot[]>();
+                    for (const s of selectedSlots) {
+                      const hr = s.time.slice(0, 2);
+                      if (!hourMap.has(hr)) hourMap.set(hr, []);
+                      hourMap.get(hr)!.push(s);
+                    }
+                    const hours = [...hourMap.entries()].sort(([a], [b]) =>
+                      a.localeCompare(b),
+                    );
+
+                    if (!selectedSlots.length) {
+                      return (
+                        <div className="empty">
+                          <CalendarDays size={32} strokeWidth={1.2} />
+                          <p>這天尚未開放時段</p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <>
+                        {toggleable.length > 0 && (
+                          <div className="day-slot-hours">
+                            {hours.map(([hr, list]) => (
+                              <div className="day-hour-row" key={hr}>
+                                <span className="day-hour-label">{hr}:00</span>
+                                <div className="day-hour-grid">
+                                  {list.map((s) => {
+                                    const canToggle =
+                                      s.status === 'open' ||
+                                      s.status === 'closed';
+                                    return (
+                                      <button
+                                        type="button"
+                                        key={s.id}
+                                        disabled={busy || !canToggle}
+                                        className={`slot-pill ${s.status}`}
+                                        title={
+                                          canToggle
+                                            ? s.status === 'open'
+                                              ? '點擊關閉'
+                                              : '點擊重新開放'
+                                            : s.customer || statuses[s.status]
+                                        }
+                                        onClick={() => {
+                                          if (!canToggle) return;
+                                          void act(
+                                            {
+                                              action: 'toggle_slot',
+                                              slotId: s.id,
+                                            },
+                                            s.status === 'open'
+                                              ? `已關閉 ${s.time}`
+                                              : `已重新開放 ${s.time}`,
+                                          );
+                                        }}
+                                      >
+                                        {s.time}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {bookings.length > 0 && (
+                          <div className="slot-list">
+                            {bookings.map((s) => (
+                              <SlotRow
+                                key={s.id}
+                                slot={s}
+                                services={services}
+                                busy={busy}
+                                act={act}
+                                onConfirmed={openConfirmMessageModal}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </aside>
               </div>
             </>
@@ -1648,69 +2286,71 @@ export default function Studio({
 
               <section className="card requests">
                 <div className="requests-top">
-                  <div>
-                    <h3>Recent Booking Activity · 預約與時段明細</h3>
-                    <p className="muted">
-                      集中檢視並確認客人的預約申請，點選右側按鈕即可更新時段狀態。
-                    </p>
+                  <div className="requests-heading">
+                    <h2>預約列表</h2>
                   </div>
-                  <div className="requests-controls">
-                    <div className="filters">
-                      {['pending', 'booked', 'all'].map((s) => (
-                        <button
-                          type="button"
-                          className={requestFilter === s ? 'active' : ''}
-                          key={s}
-                          onClick={() => setRequestFilter(s)}
-                        >
-                          {s === 'all' ? '全部時段' : statuses[s]}
-                        </button>
-                      ))}
-                    </div>
-                    <MonthSwitch month={month} setMonth={editMonth} />
-                  </div>
-                </div>
-                <div className="table-header">
-                  <span>日期與時間</span>
-                  <span>客人 / 時段說明</span>
-                  <span>聯絡電話</span>
-                  <span>備註內容</span>
-                  <span>目前狀態</span>
-                  <span>操作管理</span>
-                </div>
-                <div className="request-list">
-                  {slots
-                    .filter(
-                      (s) =>
-                        requestFilter === 'all' || s.status === requestFilter,
-                    )
-                    .map((s) => (
-                      <div className="request-item" key={s.id}>
-                        <span className="request-date">{s.date}</span>
-                        <SlotRow
-                          slot={s}
-                          services={services}
-                          busy={busy}
-                          act={act}
-                        />
-                      </div>
+                  <MonthSwitch month={month} setMonth={editMonth} />
+                  <div className="filters">
+                    {['pending', 'booked', 'all'].map((s) => (
+                      <button
+                        type="button"
+                        className={requestFilter === s ? 'active' : ''}
+                        key={s}
+                        onClick={() => setRequestFilter(s)}
+                      >
+                        {s === 'all' ? '全部預約' : statuses[s]}
+                      </button>
                     ))}
-                  {!slots.some(
-                    (s) =>
-                      requestFilter === 'all' || s.status === requestFilter,
-                  ) && (
-                    <div className="empty">
-                      <CheckCircle2 size={36} strokeWidth={1.2} />
-                      <h3>
-                        目前沒有
-                        {requestFilter === 'all'
-                          ? '時段'
-                          : statuses[requestFilter] + '預約'}
-                      </h3>
-                      <p>新增開放時段並分享連結，就能開始接收預約。</p>
-                    </div>
-                  )}
+                  </div>
                 </div>
+                {(() => {
+                  const bookingRows = slots.filter(
+                    (s) =>
+                      (s.status === 'pending' || s.status === 'booked') &&
+                      (requestFilter === 'all' || s.status === requestFilter),
+                  );
+                  return (
+                    <>
+                      <div className="requests-table-scroll">
+                        <div className="requests-table-inner">
+                          <div className="table-header">
+                            <span>日期與時間</span>
+                            <span>客人 / 時段說明</span>
+                            <span>聯絡電話</span>
+                            <span>審核</span>
+                          </div>
+                          {bookingRows.length > 0 && (
+                            <div className="request-list">
+                              {bookingRows.map((s) => (
+                                <div className="request-item" key={s.id}>
+                                  <span className="request-date">{s.date}</span>
+                                  <SlotRow
+                                    slot={s}
+                                    services={services}
+                                    busy={busy}
+                                    act={act}
+                                    onConfirmed={openConfirmMessageModal}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {!bookingRows.length && (
+                        <div className="empty requests-empty">
+                          <CheckCircle2 size={36} strokeWidth={1.2} />
+                          <h3>
+                            目前沒有
+                            {requestFilter === 'all'
+                              ? '預約'
+                              : statuses[requestFilter] + '預約'}
+                          </h3>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </section>
             </>
           )}
@@ -1766,22 +2406,7 @@ export default function Studio({
                 }}
               />
 
-              <ServicesSettingsCard
-                key={services.map((s) => `${s.id}:${s.name}:${s.duration_minutes}`).join('|')}
-                services={services}
-                busy={busy}
-                onSave={async (nextList) => {
-                  try {
-                    await act(
-                      { action: 'save_services', services: nextList },
-                      '項目設定已儲存',
-                    );
-                  } catch {}
-                }}
-              />
-
               <section className="card settings-card">
-                <span className="eyebrow">BOOKING LINK &amp; ACCESS</span>
                 <h2>你的專屬預約連結</h2>
                 <p className="muted">
                   把連結放在 IG 個人簡介，或直接傳給客人。所有預約都會進入這間工作室。
@@ -1824,13 +2449,42 @@ export default function Studio({
                   登出帳號
                 </button>
               </section>
+
+              <BusinessHoursCard
+                key={`${shop.open_days || ''}|${shop.open_time || ''}|${shop.close_time || ''}|${shop.slot_interval || 15}`}
+                shop={shop}
+                busy={busy}
+                onSave={async (payload) => {
+                  try {
+                    await act(
+                      { action: 'save_hours', ...payload },
+                      '營業時間已儲存',
+                    );
+                  } catch {}
+                }}
+              />
+
+              <ServicesSettingsCard
+                key={`${categories.map((c) => `${c.id}:${c.name}`).join('|')}__${services.map((s) => `${s.id}:${s.category_id}:${s.name}:${s.duration_minutes}:${s.price ?? ''}`).join('|')}`}
+                categories={categories}
+                services={services}
+                busy={busy}
+                onSave={async (payload) => {
+                  try {
+                    await act(
+                      { action: 'save_services', ...payload },
+                      '類別與項目設定已儲存',
+                    );
+                  } catch {}
+                }}
+              />
             </div>
           )}
         </main>
       </div>
 
       {modal && (
-        <Modal title="新增開放時段" onClose={() => setModal(false)}>
+        <Modal title="臨時加開時段" onClose={() => setModal(false)}>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -1841,13 +2495,12 @@ export default function Studio({
                     date: selected,
                     times: timeInput.split(/[,，\s]+/).filter(Boolean),
                   },
-                  '開放時段已新增',
+                  '臨時時段已加開',
                 );
                 setModal(false);
               } catch {}
             }}
           >
-            <p className="muted">只需開始時間，每個時間點接受一位客人。</p>
             <label>
               日期
               <input
@@ -1867,38 +2520,95 @@ export default function Studio({
               />
             </label>
             <label>
-              開放時間
+              加開時間
               <textarea
                 value={timeInput}
                 onChange={(e) => setTimeInput(e.target.value)}
-                placeholder="10:00, 14:00, 16:00"
+                placeholder="18:00, 18:15, 18:30, 18:45"
                 required
               />
-              <small>
-                以逗號或換行分隔，採 24 小時制。重複時間會自動略過。
-              </small>
             </label>
             <div className="quick-times">
-              {['10:00', '12:00', '14:00', '16:00', '18:00'].map((t) => (
+              {['18:00', '19:00', '20:00', '21:00'].map((t) => (
                 <button
                   type="button"
                   key={t}
-                  onClick={() =>
-                    setTimeInput((v) => (v.trim() ? v + ', ' + t : t))
-                  }
+                  onClick={() => {
+                    const base = timeToMinutes(t);
+                    const iv = shop.slot_interval || 15;
+                    const block: string[] = [];
+                    for (let m = base; m < base + 60; m += iv) {
+                      block.push(minutesToTime(m));
+                    }
+                    setTimeInput((v) => {
+                      const existing = v.split(/[,，\s]+/).filter(Boolean);
+                      return [...new Set([...existing, ...block])].join(', ');
+                    });
+                  }}
                 >
-                  + {t}
+                  + {t}（1 小時）
                 </button>
               ))}
             </div>
-            <p className="privacy">
-              時間間隔由你安排，系統不會自動計算服務時長。
-            </p>
             <button type="submit" className="btn primary" disabled={busy}>
-              {busy ? '新增中…' : '新增開放時段'}
+              {busy ? '新增中…' : '確認加開'}
               <Plus size={17} />
             </button>
           </form>
+        </Modal>
+      )}
+
+      {confirmModal && (
+        <Modal
+          title="預約確認訊息"
+          onClose={() => setConfirmModal(null)}
+        >
+          <div className="confirm-msg-modal">
+            <textarea
+              rows={8}
+              value={confirmModal.text}
+              onChange={(e) =>
+                setConfirmModal((prev) =>
+                  prev ? { ...prev, text: e.target.value } : null,
+                )
+              }
+            />
+            <button
+              type="button"
+              className="btn primary confirm-msg-copy"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(confirmModal.text);
+                  setToast('已複製預約確認訊息');
+                  setConfirmModal(null);
+                } catch {
+                  window.prompt('複製預約確認訊息', confirmModal.text);
+                }
+              }}
+            >
+              <Copy size={16} />
+              一鍵複製訊息
+            </button>
+            <button
+              type="button"
+              className="btn ghost confirm-msg-save-tpl"
+              onClick={() => {
+                const nextTpl = extractConfirmTemplate(
+                  confirmModal.text,
+                  confirmModal.slot,
+                );
+                try {
+                  localStorage.setItem(
+                    `goodtime_confirm_tpl_${shop.id}`,
+                    nextTpl,
+                  );
+                } catch {}
+                setToast('已儲存為預設範本');
+              }}
+            >
+              設為預設範本
+            </button>
+          </div>
         </Modal>
       )}
     </div>
@@ -1920,7 +2630,6 @@ function StudioProfileCard({
 
   return (
     <section className="card settings-card">
-      <span className="eyebrow">STUDIO PROFILE</span>
       <h2>工作室資訊</h2>
       <p className="muted">頭貼與名稱會同步顯示在後台與客人的專屬預約頁。</p>
       <form
@@ -2073,7 +2782,6 @@ function ThemeStudioCard({
     <section className="card settings-card theme-studio-card">
       <div className="theme-studio-header">
         <div>
-          <span className="eyebrow">BRAND COLOR PALETTE · 品牌主題調色盤</span>
           <h2>自訂工作室專屬配色</h2>
           <p className="muted">
             點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
@@ -2346,16 +3054,6 @@ function ThemeStudioCard({
                   </span>
                 </div>
               </div>
-              <div
-                className="blp-ticker"
-                style={{
-                  background: derived['--cream'],
-                  borderTopColor: derived['--green'],
-                  color: derived['--green'],
-                }}
-              >
-                從空檔到見面，中間只差一個預約連結
-              </div>
               <div className="blp-body">
                 <div
                   className="blp-cal-card"
@@ -2520,11 +3218,13 @@ function SlotRow({
   services = [],
   busy,
   act,
+  onConfirmed,
 }: {
   slot: Slot;
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
+  onConfirmed?: (slot: Slot) => void;
 }) {
   const bookedService = s.service_id
     ? services.find((svc) => svc.id === s.service_id)
@@ -2539,6 +3239,9 @@ function SlotRow({
     }
     try {
       await act({ action, slotId: s.id }, actionMessages[action] || '已更新');
+      if (action === 'confirm') {
+        onConfirmed?.(s);
+      }
     } catch {}
   }
 
@@ -2546,12 +3249,9 @@ function SlotRow({
     <div className={'slot-row ' + s.status}>
       <div className="slot-top">
         <div className="slot-time-badge">
-          <span className={'slot-avatar ' + s.status}>
-            {s.customer ? s.customer.slice(0, 1) : s.time.slice(0, 2)}
-          </span>
           <div>
+            <small className="slot-date-inline">{formatSlotDate(s.date)}</small>
             <strong>{s.time}</strong>
-            <small className="slot-date-inline">{s.date}</small>
           </div>
         </div>
         <span className={'status ' + s.status}>{statuses[s.status]}</span>
@@ -2570,11 +3270,6 @@ function SlotRow({
             <a className="phone" href={'tel:' + s.phone}>
               {s.phone}
             </a>
-            {s.note ? (
-              <p className="customer-note">{s.note}</p>
-            ) : (
-              <p className="customer-note muted-note">無備註事項</p>
-            )}
           </>
         ) : (
           <>
@@ -2584,12 +3279,8 @@ function SlotRow({
                 : '這個時段暫不接受預約'}
             </p>
             <span className="phone">—</span>
-            <p className="customer-note muted-note">尚未有客人預約</p>
           </>
         )}
-      </div>
-      <div className="slot-status-col">
-        <span className={'status ' + s.status}>{statuses[s.status]}</span>
       </div>
       <div className="slot-actions">
         {s.status === 'pending' ? (
@@ -2965,32 +3656,34 @@ function Poster({
         cy + dateLabelOffset,
       );
       const a = openSlots.filter((s) => s.date === date);
-      if (a.length) {
-        const cols = a.length > 12 ? 3 : 2;
-        const lines = Math.ceil(a.length / cols);
+      const ranges = mergeOpenRanges(
+        a.map((s) => s.time),
+        shop.slot_interval || 15,
+      );
+      if (ranges.length) {
         const font =
           h < 115
-            ? a.length > 9
-              ? 12
-              : 15
+            ? ranges.length > 3
+              ? 11
+              : 13
             : h > 155
-              ? a.length > 12
-                ? 15
-                : 20
-              : a.length > 12
+              ? ranges.length > 4
                 ? 13
-                : 18;
+                : 15
+              : ranges.length > 3
+                ? 12
+                : 14;
         const lineH = Math.min(
-          h > 155 ? 30 : 25,
-          (h - slotStartOffset + 6) / Math.max(lines, 1),
+          h > 155 ? 26 : 22,
+          (h - slotStartOffset + 6) / Math.max(ranges.length, 1),
         );
         ctx.font = `600 ${font}px sans-serif`;
         ctx.textAlign = 'center';
-        a.forEach((s, j) =>
+        ranges.forEach((rangeStr, j) =>
           ctx.fillText(
-            s.time,
-            cx + (w / cols) * ((j % cols) + 0.5),
-            cy + slotStartOffset + Math.floor(j / cols) * lineH,
+            rangeStr,
+            cx + w / 2,
+            cy + slotStartOffset + j * lineH,
           ),
         );
       } else {
@@ -3039,6 +3732,7 @@ function Poster({
     month,
     slots,
     shop.name,
+    shop.slot_interval,
     theme,
     topEyebrow,
     showTopEyebrow,
@@ -3132,7 +3826,6 @@ function Poster({
   return (
     <div className="poster-layout">
       <section className="card poster-controls">
-        <span className="eyebrow">MAKE IT YOURS</span>
         <h2>設計你的時刻表</h2>
         <div className="poster-mobile-tabs" role="tablist" aria-label="製圖步驟">
           {POSTER_STEPS.map((s) => (
@@ -3144,14 +3837,13 @@ function Poster({
               className={mobileStep === s.key ? 'active' : ''}
               onClick={() => setMobileStep(s.key)}
             >
-              <em>{s.num}</em>
               <span>{s.label}</span>
             </button>
           ))}
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
-          <label>01 · 選擇圖片尺寸</label>
+          <label>選擇圖片尺寸</label>
           <div className="poster-format-options">
             {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
               const item = POSTER_FORMATS[key];
@@ -3171,15 +3863,12 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
-          <label>02 · 選擇月份</label>
+          <label>選擇月份</label>
           <MonthSwitch month={month} setMonth={setMonth} />
-          <p className="poster-count">
-            本月有 <b>{available.length}</b> 個可預約時段，將自動帶入圖片。
-          </p>
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'photo'}>
-          <label>03 · 放入喜歡的背景照片</label>
+          <label>放入喜歡的背景照片</label>
           <label className="upload">
             <Upload size={24} />
             <b>{photo ? '更換背景照片' : '上傳背景照片'}</b>
@@ -3239,7 +3928,7 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
-          <label>04 · 配色與背景明暗</label>
+          <label>配色與背景明暗</label>
           <div className="tone-options">
             <button
               type="button"
@@ -3271,7 +3960,7 @@ function Poster({
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'text'}>
-          <label>05 · 圖片文字與顯示</label>
+          <label>圖片文字與顯示</label>
           <div className="poster-text-fields">
             <div className="poster-text-item">
               <div className="poster-text-head">
