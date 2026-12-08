@@ -507,6 +507,37 @@ function formatSlotDate(dateStr: string) {
   return `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')} 週${wd}`;
 }
 
+const DEFAULT_CONFIRM_TEMPLATE = `{姓名} 您好，已為您保留預約！
+
+日期｜{日期}
+時間｜{時間}
+
+當天再麻煩您準時抵達，期待見到您！`;
+
+function formatConfirmDate(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const wd = weekdays[new Date(y, m - 1, d).getDay()];
+  return `${m}/${d}（${wd}）`;
+}
+
+function renderConfirmMessage(template: string, slot: Slot) {
+  return template
+    .replaceAll('{姓名}', slot.customer || '貴賓')
+    .replaceAll('{日期}', formatConfirmDate(slot.date))
+    .replaceAll('{時間}', slot.time);
+}
+
+function extractConfirmTemplate(text: string, slot: Slot) {
+  let tpl = text;
+  if (slot.customer) {
+    tpl = tpl.replaceAll(slot.customer, '{姓名}');
+  }
+  tpl = tpl.replaceAll(formatConfirmDate(slot.date), '{日期}');
+  tpl = tpl.replaceAll(slot.time, '{時間}');
+  return tpl;
+}
+
 function Brand() {
   return (
     <a className="brand" href="/">
@@ -1280,6 +1311,10 @@ export default function Studio({
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [success, setSuccess] = useState<{ bookingId: string } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    slot: Slot;
+    text: string;
+  } | null>(null);
   const [lastSync, setLastSync] = useState('');
   const [requestFilter, setRequestFilter] = useState('pending');
   const [theme, setTheme] = useState<ThemeColors>(DEFAULT_THEME);
@@ -1381,37 +1416,52 @@ export default function Studio({
     }
   }, [toast]);
 
+  const scrollAnimRef = useRef<number | null>(null);
+
+  const smoothScrollSheetTo = useCallback((target: HTMLElement | null) => {
+    const sheet = sheetRef.current;
+    if (!sheet || !target) return;
+    if (scrollAnimRef.current !== null) {
+      cancelAnimationFrame(scrollAnimRef.current);
+    }
+    const startTop = sheet.scrollTop;
+    const maxScroll = Math.max(0, sheet.scrollHeight - sheet.clientHeight);
+    const endTop = Math.min(maxScroll, Math.max(0, target.offsetTop - 16));
+    const distance = endTop - startTop;
+    if (Math.abs(distance) < 2) return;
+
+    const duration = 420;
+    const startTime = performance.now();
+    const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+    const step = (nowTs: number) => {
+      const elapsed = nowTs - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      sheet.scrollTop = startTop + distance * easeOutCubic(progress);
+      if (progress < 1) {
+        scrollAnimRef.current = requestAnimationFrame(step);
+      } else {
+        scrollAnimRef.current = null;
+      }
+    };
+    scrollAnimRef.current = requestAnimationFrame(step);
+  }, []);
+
   useEffect(() => {
     if (!dateSheetOpen || !selectedServiceId || pick || success) return;
-    const timer = setTimeout(() => {
-      const sheet = sheetRef.current;
-      const target = timesSectionRef.current;
-      if (!sheet || !target) return;
-      const top =
-        target.getBoundingClientRect().top -
-        sheet.getBoundingClientRect().top +
-        sheet.scrollTop -
-        14;
-      sheet.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [dateSheetOpen, selectedServiceId, pick, success]);
+    const id = requestAnimationFrame(() => {
+      smoothScrollSheetTo(timesSectionRef.current);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [dateSheetOpen, selectedServiceId, pick, success, smoothScrollSheetTo]);
 
   useEffect(() => {
     if (!dateSheetOpen || !pick || success) return;
-    const timer = setTimeout(() => {
-      const sheet = sheetRef.current;
-      const target = formSectionRef.current;
-      if (!sheet || !target) return;
-      const top =
-        target.getBoundingClientRect().top -
-        sheet.getBoundingClientRect().top +
-        sheet.scrollTop -
-        14;
-      sheet.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [dateSheetOpen, pick, success]);
+    const id = requestAnimationFrame(() => {
+      smoothScrollSheetTo(formSectionRef.current);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [dateSheetOpen, pick, success, smoothScrollSheetTo]);
 
   async function act(body: ApiPayload, msg: string) {
     setBusy(true);
@@ -1436,6 +1486,20 @@ export default function Studio({
     } catch {
       window.prompt('複製專屬預約連結', url);
     }
+  }
+
+  function openConfirmMessageModal(slot: Slot) {
+    let tpl = DEFAULT_CONFIRM_TEMPLATE;
+    try {
+      const saved = localStorage.getItem(
+        `goodtime_confirm_tpl_${shop?.id || 'owner'}`,
+      );
+      if (saved && saved.trim()) tpl = saved;
+    } catch {}
+    setConfirmModal({
+      slot,
+      text: renderConfirmMessage(tpl, slot),
+    });
   }
 
   function editMonth(m: string) {
@@ -2148,6 +2212,7 @@ export default function Studio({
                                 services={services}
                                 busy={busy}
                                 act={act}
+                                onConfirmed={openConfirmMessageModal}
                               />
                             ))}
                           </div>
@@ -2264,6 +2329,7 @@ export default function Studio({
                                     services={services}
                                     busy={busy}
                                     act={act}
+                                    onConfirmed={openConfirmMessageModal}
                                   />
                                 </div>
                               ))}
@@ -2489,6 +2555,60 @@ export default function Studio({
               <Plus size={17} />
             </button>
           </form>
+        </Modal>
+      )}
+
+      {confirmModal && (
+        <Modal
+          title="預約確認訊息"
+          onClose={() => setConfirmModal(null)}
+        >
+          <div className="confirm-msg-modal">
+            <textarea
+              rows={8}
+              value={confirmModal.text}
+              onChange={(e) =>
+                setConfirmModal((prev) =>
+                  prev ? { ...prev, text: e.target.value } : null,
+                )
+              }
+            />
+            <button
+              type="button"
+              className="btn primary confirm-msg-copy"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(confirmModal.text);
+                  setToast('已複製預約確認訊息');
+                  setConfirmModal(null);
+                } catch {
+                  window.prompt('複製預約確認訊息', confirmModal.text);
+                }
+              }}
+            >
+              <Copy size={16} />
+              一鍵複製訊息
+            </button>
+            <button
+              type="button"
+              className="btn ghost confirm-msg-save-tpl"
+              onClick={() => {
+                const nextTpl = extractConfirmTemplate(
+                  confirmModal.text,
+                  confirmModal.slot,
+                );
+                try {
+                  localStorage.setItem(
+                    `goodtime_confirm_tpl_${shop.id}`,
+                    nextTpl,
+                  );
+                } catch {}
+                setToast('已儲存為預設範本');
+              }}
+            >
+              設為預設範本
+            </button>
+          </div>
         </Modal>
       )}
     </div>
@@ -3098,11 +3218,13 @@ function SlotRow({
   services = [],
   busy,
   act,
+  onConfirmed,
 }: {
   slot: Slot;
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
+  onConfirmed?: (slot: Slot) => void;
 }) {
   const bookedService = s.service_id
     ? services.find((svc) => svc.id === s.service_id)
@@ -3117,6 +3239,9 @@ function SlotRow({
     }
     try {
       await act({ action, slotId: s.id }, actionMessages[action] || '已更新');
+      if (action === 'confirm') {
+        onConfirmed?.(s);
+      }
     } catch {}
   }
 

@@ -4760,11 +4760,11 @@ button.stat-card:hover {
 @keyframes sheetStepIn {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.985);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
@@ -4781,12 +4781,13 @@ button.stat-card:hover {
 }
 
 .bottom-sheet {
+  position: relative;
   width: 100%;
   max-width: 540px;
   max-height: 88vh;
   max-height: 88dvh;
   overflow-y: auto;
-  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
   padding: 12px 22px calc(24px + env(safe-area-inset-bottom));
@@ -4829,9 +4830,7 @@ button.stat-card:hover {
 
 .sheet-reveal {
   margin-top: 18px;
-  scroll-margin-top: 14px;
-  scroll-margin-bottom: 18px;
-  animation: sheetStepIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sheetStepIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .sheet-head h3 {
@@ -5013,6 +5012,31 @@ button.stat-card:hover {
   font-size: 13px;
   font-weight: 600;
   color: var(--green);
+}
+
+.confirm-msg-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.confirm-msg-modal textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  background: var(--cream);
+  color: var(--ink);
+  resize: vertical;
+  min-height: 170px;
+}
+
+.confirm-msg-copy,
+.confirm-msg-save-tpl {
+  width: 100%;
 }
 
 @media (max-width: 700px) {
