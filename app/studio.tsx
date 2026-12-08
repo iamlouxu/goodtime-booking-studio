@@ -405,6 +405,14 @@ function changeMonth(m: string, d: number) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/** Formats YYYY-MM-DD as "MM/DD 週X" for table date cells. */
+function formatSlotDate(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const wd = weekdays[new Date(y, m - 1, d).getDay()];
+  return `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')} 週${wd}`;
+}
+
 function Brand() {
   return (
     <a className="brand" href="/">
@@ -1654,9 +1662,7 @@ export default function Studio({
                       <span>日期與時間</span>
                       <span>客人 / 時段說明</span>
                       <span>聯絡電話</span>
-                      <span>備註內容</span>
-                      <span>目前狀態</span>
-                      <span>操作管理</span>
+                      <span>審核</span>
                     </div>
                     {slots.some(
                       (s) =>
@@ -2524,12 +2530,9 @@ function SlotRow({
     <div className={'slot-row ' + s.status}>
       <div className="slot-top">
         <div className="slot-time-badge">
-          <span className={'slot-avatar ' + s.status}>
-            {s.customer ? s.customer.slice(0, 1) : s.time.slice(0, 2)}
-          </span>
           <div>
+            <small className="slot-date-inline">{formatSlotDate(s.date)}</small>
             <strong>{s.time}</strong>
-            <small className="slot-date-inline">{s.date}</small>
           </div>
         </div>
         <span className={'status ' + s.status}>{statuses[s.status]}</span>
@@ -2548,11 +2551,6 @@ function SlotRow({
             <a className="phone" href={'tel:' + s.phone}>
               {s.phone}
             </a>
-            {s.note ? (
-              <p className="customer-note">{s.note}</p>
-            ) : (
-              <p className="customer-note muted-note">無備註事項</p>
-            )}
           </>
         ) : (
           <>
@@ -2562,12 +2560,8 @@ function SlotRow({
                 : '這個時段暫不接受預約'}
             </p>
             <span className="phone">—</span>
-            <p className="customer-note muted-note">尚未有客人預約</p>
           </>
         )}
-      </div>
-      <div className="slot-status-col">
-        <span className={'status ' + s.status}>{statuses[s.status]}</span>
       </div>
       <div className="slot-actions">
         {s.status === 'pending' ? (

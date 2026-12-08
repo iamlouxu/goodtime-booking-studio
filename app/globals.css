@@ -1335,11 +1335,17 @@ button.stat-card:hover {
   color: var(--ink);
 }
 
+.slot-actions .confirm-btn,
+.slot-actions .reject-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .slot-actions .confirm-btn {
   background: var(--green);
   color: #ffffff;
   border-color: var(--green);
-  flex: 1;
 }
 
 .slot-actions .reject-btn {
@@ -1470,7 +1476,8 @@ button.stat-card:hover {
 }
 
 .requests-table-inner {
-  min-width: 780px;
+  --requests-cols: repeat(4, minmax(0, 1fr));
+  min-width: 720px;
 }
 
 .table-header {
@@ -1479,11 +1486,13 @@ button.stat-card:hover {
   border-radius: 12px;
   padding: 14px 20px;
   display: grid;
-  grid-template-columns: 1.15fr 1.25fr 1.1fr 1.5fr 0.85fr 1.15fr;
+  grid-template-columns: var(--requests-cols);
   gap: 14px;
   font-size: 12px;
   font-weight: 600;
   align-items: center;
+  justify-items: center;
+  text-align: center;
 }
 
 .request-list {
@@ -1513,9 +1522,11 @@ button.stat-card:hover {
   border-radius: 10px;
   padding: 16px 20px;
   display: grid;
-  grid-template-columns: 1.15fr 1.25fr 1.1fr 1.5fr 0.85fr 1.15fr;
+  grid-template-columns: var(--requests-cols);
   gap: 14px;
   align-items: center;
+  justify-items: center;
+  text-align: center;
   background: transparent;
 }
 
@@ -1538,10 +1549,19 @@ button.stat-card:hover {
 
 .request-item .slot-date-inline {
   display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+  margin-bottom: 2px;
+  letter-spacing: 0.2px;
 }
 
 .request-item .slot-main-info {
   display: contents;
+}
+
+.request-item .customer-name-row {
+  justify-content: center;
 }
 
 .request-item .slot-main-info h3,
@@ -1550,21 +1570,16 @@ button.stat-card:hover {
   font-size: 13px;
 }
 
-.request-item .slot-main-info .customer-note {
-  margin: 0;
-}
-
-.request-item .slot-status-col {
-  display: block;
-}
-
 .request-item .slot-actions {
   margin-top: 0;
-  justify-content: flex-start;
+  width: 100%;
+  justify-content: center;
+  flex-wrap: nowrap;
 }
 
-.request-item .slot-actions .confirm-btn {
-  flex: 0 1 auto;
+.request-item .slot-actions .confirm-btn,
+.request-item .slot-actions .reject-btn {
+  padding: 7px 8px;
 }
 
 /* Settings & Theme Studio Palette */
