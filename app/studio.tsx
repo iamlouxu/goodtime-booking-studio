@@ -1113,25 +1113,12 @@ export default function Studio({
             </span>
           </div>
         </div>
-        <div className="ribbon-ticker">
-          <span className="ribbon-zh">從空檔到見面，中間只差一個預約連結</span>
-          <span className="ribbon-sep" aria-hidden="true">
-            ｜
-          </span>
-          <span className="ribbon-en">
-            <span>From an open slot to “See you then!”</span>
-            <span className="ribbon-dash" aria-hidden="true">
-              {' '}—{' '}
-            </span>
-            <span>all it takes is one booking link.</span>
-          </span>
-        </div>
         <main className="booking-layout">
           <section className="card booking-calendar">
             <div className="section-top">
               <div>
                 <span className="step">01</span>
-                <h2>選一個剛剛好的日子</h2>
+                <h2>選擇預約時間</h2>
               </div>
               <MonthSwitch month={month} setMonth={editMonth} />
             </div>
@@ -2346,16 +2333,6 @@ function ThemeStudioCard({
                     選擇時間 · 留下資料 · 等待店家確認
                   </span>
                 </div>
-              </div>
-              <div
-                className="blp-ticker"
-                style={{
-                  background: derived['--cream'],
-                  borderTopColor: derived['--green'],
-                  color: derived['--green'],
-                }}
-              >
-                從空檔到見面，中間只差一個預約連結
               </div>
               <div className="blp-body">
                 <div
