@@ -732,32 +732,22 @@ function Calendar({
             );
           }
 
+          const available = open.length > 0;
           return (
             <button
               type="button"
               key={d}
-              className={`day ${d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}`}
-              onClick={() => onSelect(d)}
-              aria-label={`${d}，${open.length} 個可預約時段`}
-              aria-pressed={d === selected}
+              disabled={!available}
+              className={`day-circle ${available ? 'available' : 'unavailable'} ${d === selected && available ? 'selected' : ''} ${d === today ? 'today' : ''}`}
+              onClick={() => {
+                if (available) onSelect(d);
+              }}
+              aria-label={
+                available ? `${d}，可預約` : `${d}，未開放或已約滿`
+              }
+              aria-pressed={d === selected && available}
             >
-              <span className="day-number">
-                <b>{Number(d.slice(8))}</b>
-                {d === today && <i>今天</i>}
-              </span>
-              <div className="day-slots">
-                {open.slice(0, 3).map((s) => (
-                  <span key={s.id} className={`calendar-slot ${s.status}`}>
-                    <b />
-                    {s.time}
-                    <em>{statuses[s.status]}</em>
-                  </span>
-                ))}
-                {open.length > 3 && (
-                  <span className="more">+{open.length - 3} 時段</span>
-                )}
-                {!open.length && <span className="no-slot">未開放</span>}
-              </div>
+              <span>{Number(d.slice(8))}</span>
             </button>
           );
         })}
