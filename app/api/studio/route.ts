@@ -62,6 +62,19 @@ const validTime = (t: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 const validHex = (c: unknown): c is string =>
   typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c.trim());
 
+function normalizeTaiwanMobile(raw: string): string | null {
+  let cleaned = raw.replace(/[\s\-()]/g, "");
+  if (cleaned.startsWith("+8860")) {
+    cleaned = "0" + cleaned.slice(5);
+  } else if (cleaned.startsWith("+886")) {
+    cleaned = "0" + cleaned.slice(4);
+  }
+  if (!/^09\d{8}$/.test(cleaned)) return null;
+  if (/^09(\d)\1{7}$/.test(cleaned)) return null;
+  if (cleaned === "0912345678" || cleaned === "0987654321") return null;
+  return cleaned;
+}
+
 function timeToMinutes(t: string): number {
   const [hh, mm] = t.split(":").map(Number);
   return hh * 60 + mm;
@@ -198,15 +211,16 @@ export async function POST(req: Request) {
     // Customer booking action (no login required)
     if (b.action === "book") {
       const name = String(b.name || "").trim();
-      const phone = String(b.phone || "").trim();
+      const rawPhone = String(b.phone || "").trim();
       const note = String(b.note || "").trim();
       const serviceId = b.serviceId ? String(b.serviceId).trim() : "";
 
       if (!name || name.length > 40) {
         return fail("請填寫您的名字或稱呼（限 40 字內）");
       }
-      if (phone.length > 40) {
-        return fail("聯絡方式限 40 字內");
+      const phone = normalizeTaiwanMobile(rawPhone);
+      if (!phone) {
+        return fail("請輸入正確的手機號碼（例如 0912345678）");
       }
       if (note.length > 500) {
         return fail("備註限 500 字內");

@@ -89,6 +89,19 @@ function formatPrice(price?: number | null): string {
   return `NT$ ${price.toLocaleString()}`;
 }
 
+function normalizeTaiwanMobile(raw: string): string | null {
+  let cleaned = raw.replace(/[\s\-()]/g, '');
+  if (cleaned.startsWith('+8860')) {
+    cleaned = '0' + cleaned.slice(5);
+  } else if (cleaned.startsWith('+886')) {
+    cleaned = '0' + cleaned.slice(4);
+  }
+  if (!/^09\d{8}$/.test(cleaned)) return null;
+  if (/^09(\d)\1{7}$/.test(cleaned)) return null;
+  if (cleaned === '0912345678' || cleaned === '0987654321') return null;
+  return cleaned;
+}
+
 function timeToMinutes(t: string): number {
   const [hh, mm] = t.split(':').map(Number);
   return hh * 60 + mm;
@@ -1648,6 +1661,8 @@ export default function Studio({
   const [pick, setPick] = useState<Slot | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [success, setSuccess] = useState<{ bookingId: string } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     slot: Slot;
@@ -2051,7 +2066,7 @@ export default function Studio({
                     )}
                   </p>
                   <p className="success-notice">
-                    送出後需待店家確認，我們將以官方 Line 聯繫您，謝謝！
+                    送出後仍需等待店家確認，感謝您的預約！
                   </p>
                   <button
                     type="button"
@@ -2140,6 +2155,12 @@ export default function Studio({
                       onSubmit={async (e) => {
                         e.preventDefault();
                         const f = new FormData(e.currentTarget);
+                        const normalized = normalizeTaiwanMobile(phoneInput);
+                        if (!normalized) {
+                          setPhoneError('請輸入正確的手機號碼（例如 0912345678）');
+                          return;
+                        }
+                        setPhoneError('');
                         try {
                           const j = await act(
                             {
@@ -2148,12 +2169,14 @@ export default function Studio({
                               slotId: pick.id,
                               serviceId: activeService?.id || '',
                               name: f.get('name'),
-                              phone: f.get('phone'),
+                              phone: normalized,
                             },
                             '已送出預約申請',
                           );
                           if (j.bookingId) {
                             setSuccess({ bookingId: j.bookingId });
+                            setPhoneInput('');
+                            setPhoneError('');
                           }
                         } catch {
                           await refresh();
@@ -2180,11 +2203,39 @@ export default function Studio({
                           name="phone"
                           required
                           type="tel"
+                          inputMode="tel"
                           autoComplete="tel"
-                          maxLength={25}
-                          pattern="[+0-9()\-\s]{7,25}"
-                          placeholder="09xx xxx xxx"
+                          maxLength={20}
+                          value={phoneInput}
+                          className={phoneError ? 'input-invalid' : ''}
+                          aria-invalid={!!phoneError}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPhoneInput(val);
+                            if (
+                              phoneError &&
+                              (!val.trim() || normalizeTaiwanMobile(val))
+                            ) {
+                              setPhoneError('');
+                            }
+                          }}
+                          onBlur={() => {
+                            if (
+                              phoneInput.trim() &&
+                              !normalizeTaiwanMobile(phoneInput)
+                            ) {
+                              setPhoneError(
+                                '請輸入正確的手機號碼（例如 0912345678）',
+                              );
+                            }
+                          }}
+                          placeholder="0912345678"
                         />
+                        {phoneError && (
+                          <span className="sheet-field-error" role="alert">
+                            {phoneError}
+                          </span>
+                        )}
                       </label>
                       <button
                         type="submit"

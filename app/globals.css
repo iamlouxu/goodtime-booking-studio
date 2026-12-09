@@ -4973,6 +4973,19 @@ button.stat-card:hover {
   color: var(--ink);
 }
 
+.sheet-form input.input-invalid {
+  border-color: var(--pink-deep);
+  background: #fff7f8;
+}
+
+.sheet-field-error {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pink-deep);
+}
+
 .sheet-full-btn {
   width: 100%;
   margin-top: 6px;
