@@ -27,6 +27,9 @@ export const shops = sqliteTable("shops", {
   openTime: text("open_time"),
   closeTime: text("close_time"),
   slotInterval: integer("slot_interval"),
+  autoOpenEnabled: integer("auto_open_enabled").default(0),
+  autoOpenDay: integer("auto_open_day"),
+  autoOpenLastMonth: text("auto_open_last_month"),
 });
 
 export const serviceCategories = sqliteTable("service_categories", {
