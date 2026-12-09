@@ -2259,8 +2259,8 @@ export default function Studio({
   const navItems: { id: TabKey; name: string; icon: typeof CalendarDays }[] = [
     { id: 'calendar', name: '預約月曆', icon: CalendarDays },
     { id: 'requests', name: '預約管理', icon: Clock3 },
+    { id: 'settings', name: '預約設定', icon: Settings2 },
     { id: 'poster', name: '空檔製圖', icon: ImageIcon },
-    { id: 'settings', name: '工作室設定', icon: Settings2 },
   ];
 
   return (
