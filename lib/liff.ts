@@ -1,0 +1,138 @@
+'use client';
+
+export interface LiffClient {
+  init: (config: { liffId: string }) => Promise<void>;
+  isInClient: () => boolean;
+  isLoggedIn: () => boolean;
+  sendMessages: (
+    messages: Array<{ type: 'text'; text: string }>,
+  ) => Promise<void>;
+  closeWindow: () => void;
+}
+
+declare global {
+  interface Window {
+    liff?: LiffClient;
+  }
+}
+
+const LIFF_SDK_URL = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
+const WEEKDAY_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+
+let sdkLoadPromise: Promise<LiffClient | null> | null = null;
+const initPromises = new Map<string, Promise<LiffClient | null>>();
+
+export function loadLiffSdk(): Promise<LiffClient | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (window.liff) return Promise.resolve(window.liff);
+  if (sdkLoadPromise) return sdkLoadPromise;
+
+  sdkLoadPromise = new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      `script[src="${LIFF_SDK_URL}"]`,
+    );
+    if (existing) {
+      if (window.liff) {
+        resolve(window.liff);
+        return;
+      }
+      existing.addEventListener('load', () => resolve(window.liff ?? null), {
+        once: true,
+      });
+      existing.addEventListener('error', () => resolve(null), { once: true });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = LIFF_SDK_URL;
+    script.async = true;
+    script.onload = () => resolve(window.liff ?? null);
+    script.onerror = () => resolve(null);
+    document.head.appendChild(script);
+  });
+
+  return sdkLoadPromise;
+}
+
+export function initLiff(liffId: string): Promise<LiffClient | null> {
+  const trimmed = liffId.trim();
+  if (!trimmed || typeof window === 'undefined') return Promise.resolve(null);
+
+  const cached = initPromises.get(trimmed);
+  if (cached) return cached;
+
+  const promise = (async () => {
+    const liff = await loadLiffSdk();
+    if (!liff) return null;
+    try {
+      await liff.init({ liffId: trimmed });
+      return liff;
+    } catch {
+      return null;
+    }
+  })();
+
+  initPromises.set(trimmed, promise);
+  return promise;
+}
+
+export function formatBookingDateLabel(dateStr: string): string {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return dateStr;
+  }
+  const [y, m, d] = parts;
+  const dt = new Date(y, m - 1, d);
+  const weekday = WEEKDAY_ZH[dt.getDay()] ?? '';
+  return weekday ? `${m}/${d}（${weekday}）` : `${m}/${d}`;
+}
+
+export function formatBookingLineMessage(params: {
+  shopName: string;
+  date: string;
+  time: string;
+  customerName: string;
+  phone: string;
+  serviceName?: string | null;
+}): string {
+  const dateLabel = formatBookingDateLabel(params.date);
+  const serviceLabel = params.serviceName?.trim() || '一般預約';
+  return [
+    '【預約申請】',
+    `預約：${params.shopName} ${dateLabel} ${params.time}`,
+    `姓名：${params.customerName}`,
+    `電話：${params.phone}`,
+    `施作項目：${serviceLabel}`,
+  ].join('\n');
+}
+
+export function buildLineOaMessageUrl(oaId: string, text: string): string {
+  const trimmed = oaId.trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+  return `https://line.me/R/oaMessage/${normalized}/?${encodeURIComponent(text)}`;
+}
+
+export async function sendLiffBookingMessage(
+  liffId: string,
+  text: string,
+): Promise<boolean> {
+  const liff = await initLiff(liffId);
+  if (!liff) return false;
+  try {
+    if (!liff.isInClient()) return false;
+    await liff.sendMessages([{ type: 'text', text }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function closeLiffWindow(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.liff?.isInClient()) {
+      window.liff.closeWindow();
+    }
+  } catch {}
+}

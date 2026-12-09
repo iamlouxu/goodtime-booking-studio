@@ -5,5 +5,7 @@ declare namespace Cloudflare {
     ADMIN_USERNAME?: string;
     ADMIN_PASSWORD?: string;
     AUTH_SECRET?: string;
+    LINE_LIFF_ID?: string;
+    LINE_OA_ID?: string;
   }
 }

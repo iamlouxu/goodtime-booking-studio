@@ -33,6 +33,13 @@ import {
   RotateCcw,
   Eye,
 } from 'lucide-react';
+import {
+  buildLineOaMessageUrl,
+  closeLiffWindow,
+  formatBookingLineMessage,
+  initLiff,
+  sendLiffBookingMessage,
+} from '@/lib/liff';
 
 type Slot = {
   id: string;
@@ -1767,9 +1774,13 @@ function SlotRangeModal({
 export default function Studio({
   signedIn,
   shopId,
+  liffId,
+  lineOaId,
 }: {
   signedIn: boolean;
   shopId?: string;
+  liffId?: string;
+  lineOaId?: string;
 }) {
   const customer = !!shopId;
   const [month, setMonth] = useState(() => dateNow().slice(0, 7));
@@ -1793,7 +1804,11 @@ export default function Studio({
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneError, setPhoneError] = useState('');
-  const [success, setSuccess] = useState<{ bookingId: string } | null>(null);
+  const [success, setSuccess] = useState<{
+    bookingId: string;
+    lineSent?: boolean;
+    lineFallbackUrl?: string;
+  } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     slot: Slot;
     text: string;
@@ -1823,6 +1838,12 @@ export default function Studio({
   useEffect(() => {
     applyThemeToDocument(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (customer && liffId) {
+      void initLiff(liffId);
+    }
+  }, [customer, liffId]);
 
   const refresh = useCallback(async () => {
     if (!signedIn && !customer) return;
@@ -2196,15 +2217,32 @@ export default function Studio({
                     )}
                   </p>
                   <p className="success-notice">
-                    送出後仍需等待店家確認，感謝您的預約！
+                    {success.lineSent
+                      ? '預約內容已自動傳送到 LINE 聊天室，等待店家確認即可！'
+                      : success.lineFallbackUrl
+                        ? '預約已記錄！請點擊下方按鈕將預約內容傳送到 LINE 通知店家。'
+                        : '送出後仍需等待店家確認，感謝您的預約！'}
                   </p>
+                  {success.lineFallbackUrl && !success.lineSent && (
+                    <a
+                      href={success.lineFallbackUrl}
+                      className="btn primary sheet-full-btn"
+                      style={{ marginBottom: '10px', textDecoration: 'none' }}
+                    >
+                      傳送預約到 LINE
+                      <ArrowUpRight size={17} />
+                    </a>
+                  )}
                   <button
                     type="button"
-                    className="btn primary sheet-full-btn"
+                    className={`btn ${success.lineFallbackUrl && !success.lineSent ? '' : 'primary '}sheet-full-btn`}
                     onClick={() => {
                       setDateSheetOpen(false);
                       setPick(null);
                       setSuccess(null);
+                      if (success.lineSent) {
+                        closeLiffWindow();
+                      }
                     }}
                   >
                     完成
@@ -2304,9 +2342,46 @@ export default function Studio({
                             '已送出預約申請',
                           );
                           if (j.bookingId) {
-                            setSuccess({ bookingId: j.bookingId });
+                            const customerName = String(
+                              f.get('name') || '',
+                            ).trim();
+                            const lineMessage = formatBookingLineMessage({
+                              shopName: shop.name,
+                              date: pick.date,
+                              time: pick.time,
+                              customerName,
+                              phone: normalized,
+                              serviceName: activeService?.name,
+                            });
+                            const fallbackUrl = lineOaId
+                              ? buildLineOaMessageUrl(lineOaId, lineMessage)
+                              : undefined;
+
+                            let lineSent = false;
+                            if (liffId) {
+                              lineSent = await sendLiffBookingMessage(
+                                liffId,
+                                lineMessage,
+                              );
+                            }
+
+                            setSuccess({
+                              bookingId: j.bookingId,
+                              lineSent,
+                              lineFallbackUrl: lineSent
+                                ? undefined
+                                : fallbackUrl,
+                            });
                             setPhoneInput('');
                             setPhoneError('');
+
+                            if (lineSent) {
+                              window.setTimeout(() => {
+                                closeLiffWindow();
+                              }, 250);
+                            } else if (fallbackUrl) {
+                              window.location.href = fallbackUrl;
+                            }
                           }
                         } catch {
                           await refresh();
