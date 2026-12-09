@@ -795,9 +795,23 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed' AND date || 'T' || time > ?",
+              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed'",
             )
-            .bind(nowTs, shop.id, date, nowStr),
+            .bind(nowTs, shop.id, date),
+        );
+      } else {
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed' AND time >= ? AND time < ?",
+            )
+            .bind(
+              nowTs,
+              shop.id,
+              date,
+              minutesToTime(startMins),
+              minutesToTime(endMins),
+            ),
         );
       }
 
