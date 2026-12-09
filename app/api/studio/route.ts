@@ -724,6 +724,103 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
+    if (b.action === "close_range") {
+      const date = String(b.date || "");
+      if (!validDate(date)) return fail("日期不正確");
+      const allDay = !!b.allDay;
+      const nowTs = Date.now();
+
+      if (allDay) {
+        await db()
+          .prepare(
+            "UPDATE slots SET status = 'closed', updated = ? WHERE shop_id = ? AND date = ? AND status = 'open'",
+          )
+          .bind(nowTs, shop.id, date)
+          .run();
+        return Response.json({ ok: true });
+      }
+
+      const startTime = String(b.startTime || "");
+      const endTime = String(b.endTime || "");
+      if (!validTime(startTime) || !validTime(endTime)) {
+        return fail("時間格式不正確");
+      }
+      if (timeToMinutes(startTime) >= timeToMinutes(endTime)) {
+        return fail("結束時間必須晚於開始時間");
+      }
+
+      await db()
+        .prepare(
+          "UPDATE slots SET status = 'closed', updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND time >= ? AND time < ?",
+        )
+        .bind(nowTs, shop.id, date, startTime, endTime)
+        .run();
+
+      return Response.json({ ok: true });
+    }
+
+    if (b.action === "open_range") {
+      const date = String(b.date || "");
+      if (!validDate(date)) return fail("日期不正確");
+      const allDay = !!b.allDay;
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+      const nowStr = nowLocal();
+      const nowTs = Date.now();
+
+      const openTime = shop.open_time || DEFAULT_OPEN_TIME;
+      const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+
+      let startMins = timeToMinutes(openTime);
+      let endMins = timeToMinutes(closeTime);
+
+      if (!allDay) {
+        const startTime = String(b.startTime || "");
+        const endTime = String(b.endTime || "");
+        if (!validTime(startTime) || !validTime(endTime)) {
+          return fail("時間格式不正確");
+        }
+        startMins = timeToMinutes(startTime);
+        endMins = timeToMinutes(endTime);
+      }
+
+      if (startMins >= endMins) {
+        return fail("結束時間必須晚於開始時間");
+      }
+
+      const stmts = [];
+      if (allDay) {
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed' AND date || 'T' || time > ?",
+            )
+            .bind(nowTs, shop.id, date, nowStr),
+        );
+      }
+
+      for (let m = startMins; m < endMins; m += interval) {
+        const t = minutesToTime(m);
+        if (`${date}T${t}` <= nowStr) continue;
+        stmts.push(
+          db()
+            .prepare(
+              "INSERT INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', updated = excluded.updated WHERE slots.status = 'closed'",
+            )
+            .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+        );
+      }
+
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+        await db().batch(stmts.slice(i, i + CHUNK_SIZE));
+      }
+
+      return Response.json({ ok: true });
+    }
+
     if (b.action === "close" || b.action === "remove") {
       const r = await db()
         .prepare(

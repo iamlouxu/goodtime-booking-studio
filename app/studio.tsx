@@ -165,6 +165,42 @@ function mergeOpenRanges(times: string[], interval: number): string[] {
   return ranges;
 }
 
+/** Merges consecutive closed slots into compact labels like "13~15" or "13:30~15". */
+function mergeClosedRanges(times: string[], interval: number): string[] {
+  if (!times.length) return [];
+  const safeInterval = interval > 0 ? interval : 15;
+  const mins = [...new Set(times.map(timeToMinutes))].sort((a, b) => a - b);
+  const fmt = (m: number) => {
+    const h = Math.floor(m / 60);
+    const min = m % 60;
+    return min === 0 ? String(h) : `${h}:${String(min).padStart(2, '0')}`;
+  };
+  const ranges: string[] = [];
+  let start = mins[0];
+  let prev = mins[0];
+  for (let i = 1; i < mins.length; i++) {
+    if (mins[i] - prev === safeInterval) {
+      prev = mins[i];
+    } else {
+      ranges.push(`${fmt(start)}~${fmt(prev + safeInterval)}`);
+      start = mins[i];
+      prev = mins[i];
+    }
+  }
+  ranges.push(`${fmt(start)}~${fmt(prev + safeInterval)}`);
+  return ranges;
+}
+
+function to24HourTime(
+  period: 'AM' | 'PM',
+  hour12: number,
+  minute: number,
+): string {
+  let h = hour12 % 12;
+  if (period === 'PM') h += 12;
+  return `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 async function compressAvatarImage(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('請選擇圖片檔案');
@@ -625,12 +661,77 @@ function Calendar({
           const open = allForDay.filter((s) =>
             canBookStartSlot(s, serviceDuration, allForDay, slotInterval, now),
           );
-          const ownerPriority = [...allForDay].sort((a, b) => {
-            const rank = (st: string) =>
-              st === 'pending' ? 0 : st === 'booked' ? 1 : st === 'open' ? 2 : 3;
-            return rank(a.status) - rank(b.status) || a.time.localeCompare(b.time);
-          });
-          const list = customer ? open : ownerPriority;
+
+          if (!customer) {
+            const bookedList = allForDay
+              .filter((s) => s.status === 'booked')
+              .sort((a, b) => a.time.localeCompare(b.time));
+            const openCount = allForDay.filter((s) => s.status === 'open').length;
+            const closedTimes = allForDay
+              .filter((s) => s.status === 'closed')
+              .map((s) => s.time);
+            const closedRanges = mergeClosedRanges(closedTimes, slotInterval);
+            const isFullClosed =
+              allForDay.length > 0 &&
+              openCount === 0 &&
+              bookedList.length === 0 &&
+              closedTimes.length > 0;
+
+            type OwnerCellItem =
+              | { kind: 'booked'; id: string; text: string }
+              | { kind: 'closed'; id: string; text: string };
+            const ownerItems: OwnerCellItem[] = [
+              ...bookedList.map((s) => ({
+                kind: 'booked' as const,
+                id: s.id,
+                text: s.time,
+              })),
+              ...closedRanges.map((r, idx) => ({
+                kind: 'closed' as const,
+                id: `closed-${idx}`,
+                text: r,
+              })),
+            ];
+
+            return (
+              <button
+                type="button"
+                key={d}
+                className={`day ${d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}`}
+                onClick={() => onSelect(d)}
+                aria-label={`${d}，${bookedList.length} 筆已預約`}
+                aria-pressed={d === selected}
+              >
+                <span className="day-number">
+                  <b>{Number(d.slice(8))}</b>
+                  {d === today && <i>今天</i>}
+                </span>
+                <div className="day-slots">
+                  {allForDay.length === 0 ? (
+                    <span className="no-slot">未開放</span>
+                  ) : isFullClosed ? (
+                    <span className="no-slot closed-day">不接受預約</span>
+                  ) : (
+                    <>
+                      {ownerItems.slice(0, 3).map((item) => (
+                        <span
+                          key={item.id}
+                          className={`calendar-slot ${item.kind === 'booked' ? 'booked' : 'closed-range'}`}
+                        >
+                          {item.kind === 'booked' && <b />}
+                          {item.text}
+                        </span>
+                      ))}
+                      {ownerItems.length > 3 && (
+                        <span className="more">+{ownerItems.length - 3}</span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </button>
+            );
+          }
+
           return (
             <button
               type="button"
@@ -645,21 +746,17 @@ function Calendar({
                 {d === today && <i>今天</i>}
               </span>
               <div className="day-slots">
-                {list.slice(0, 3).map((s) => (
+                {open.slice(0, 3).map((s) => (
                   <span key={s.id} className={`calendar-slot ${s.status}`}>
                     <b />
                     {s.time}
-                    <em>
-                      {customer
-                        ? statuses[s.status]
-                        : s.customer || statuses[s.status]}
-                    </em>
+                    <em>{statuses[s.status]}</em>
                   </span>
                 ))}
-                {list.length > 3 && (
-                  <span className="more">+{list.length - 3} 時段</span>
+                {open.length > 3 && (
+                  <span className="more">+{open.length - 3} 時段</span>
                 )}
-                {!list.length && <span className="no-slot">未開放</span>}
+                {!open.length && <span className="no-slot">未開放</span>}
               </div>
             </button>
           );
@@ -1285,6 +1382,255 @@ function ServicesSettingsCard({
   );
 }
 
+function DayScheduleContent({
+  selected,
+  selectedSlots,
+  services,
+  busy,
+  onOpenRange,
+  onCloseRange,
+  onCancelBooking,
+}: {
+  selected: string;
+  selectedSlots: Slot[];
+  services: ServiceItem[];
+  busy: boolean;
+  onOpenRange: () => void;
+  onCloseRange: () => void;
+  onCancelBooking: (slotId: string) => void;
+}) {
+  const bookedSlots = selectedSlots
+    .filter((s) => s.status === 'booked')
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  return (
+    <>
+      <div className="day-panel-title">
+        <h2>{selected.replace(/-/g, ' / ')}</h2>
+      </div>
+
+      <div className="day-panel-actions">
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={onCloseRange}
+        >
+          關閉預約
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy}
+          onClick={onOpenRange}
+        >
+          開啟預約
+        </button>
+      </div>
+
+      {bookedSlots.length > 0 ? (
+        <div className="day-booked-list">
+          {bookedSlots.map((s) => {
+            const svc = s.service_id
+              ? services.find((item) => item.id === s.service_id)
+              : null;
+            return (
+              <div className="day-booked-card" key={s.id}>
+                <div className="day-booked-head">
+                  <strong>{s.time}</strong>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    disabled={busy}
+                    onClick={() => onCancelBooking(s.id)}
+                  >
+                    取消預約
+                  </button>
+                </div>
+                <div className="day-booked-meta">
+                  <b>{s.customer || '貴賓'}</b>
+                  {s.phone && <span>{s.phone}</span>}
+                  {svc && (
+                    <em>
+                      {svc.name} · {formatDuration(svc.duration_minutes)}
+                    </em>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="empty day-booked-empty">
+          <CalendarDays size={28} strokeWidth={1.2} />
+          <p>尚無已確認預約</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SlotRangeModal({
+  mode,
+  date,
+  slotInterval,
+  busy,
+  onSubmit,
+  onClose,
+}: {
+  mode: 'close' | 'open';
+  date: string;
+  slotInterval: number;
+  busy: boolean;
+  onSubmit: (payload: {
+    allDay: boolean;
+    startTime?: string;
+    endTime?: string;
+  }) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [scope, setScope] = useState<'range' | 'all'>('range');
+  const [startPeriod, setStartPeriod] = useState<'AM' | 'PM'>('PM');
+  const [startHour, setStartHour] = useState(1);
+  const [startMin, setStartMin] = useState(0);
+  const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('PM');
+  const [endHour, setEndHour] = useState(3);
+  const [endMin, setEndMin] = useState(0);
+
+  const minuteOptions =
+    slotInterval === 60 ? [0] : slotInterval === 30 ? [0, 30] : [0, 15, 30, 45];
+  const hourOptions = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+  return (
+    <Modal
+      title={mode === 'close' ? '關閉預約' : '開啟預約'}
+      onClose={onClose}
+    >
+      <form
+        className="range-modal-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (scope === 'all') {
+            await onSubmit({ allDay: true });
+            return;
+          }
+          await onSubmit({
+            allDay: false,
+            startTime: to24HourTime(startPeriod, startHour, startMin),
+            endTime: to24HourTime(endPeriod, endHour, endMin),
+          });
+        }}
+      >
+        <p className="range-modal-date">
+          {date.slice(0, 4)} 年 {Number(date.slice(5, 7))} 月{' '}
+          {Number(date.slice(8))} 日
+        </p>
+
+        <div className="range-mode-tabs">
+          <button
+            type="button"
+            className={scope === 'range' ? 'active' : ''}
+            onClick={() => setScope('range')}
+          >
+            選擇區間
+          </button>
+          <button
+            type="button"
+            className={scope === 'all' ? 'active' : ''}
+            onClick={() => setScope('all')}
+          >
+            {mode === 'close' ? '整天關閉' : '整天開啟'}
+          </button>
+        </div>
+
+        {scope === 'range' && (
+          <div className="range-pickers">
+            <div className="range-picker-group">
+              <span>開始時間</span>
+              <div className="time-picker-12h">
+                <select
+                  value={startPeriod}
+                  onChange={(e) =>
+                    setStartPeriod(e.target.value as 'AM' | 'PM')
+                  }
+                >
+                  <option value="AM">上午</option>
+                  <option value="PM">下午</option>
+                </select>
+                <select
+                  value={startHour}
+                  onChange={(e) => setStartHour(Number(e.target.value))}
+                >
+                  {hourOptions.map((h) => (
+                    <option key={h} value={h}>
+                      {h} 時
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={startMin}
+                  onChange={(e) => setStartMin(Number(e.target.value))}
+                >
+                  {minuteOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {String(m).padStart(2, '0')} 分
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="range-picker-group">
+              <span>結束時間</span>
+              <div className="time-picker-12h">
+                <select
+                  value={endPeriod}
+                  onChange={(e) => setEndPeriod(e.target.value as 'AM' | 'PM')}
+                >
+                  <option value="AM">上午</option>
+                  <option value="PM">下午</option>
+                </select>
+                <select
+                  value={endHour}
+                  onChange={(e) => setEndHour(Number(e.target.value))}
+                >
+                  {hourOptions.map((h) => (
+                    <option key={h} value={h}>
+                      {h} 時
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={endMin}
+                  onChange={(e) => setEndMin(Number(e.target.value))}
+                >
+                  {minuteOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {String(m).padStart(2, '0')} 分
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy
+            ? '處理中…'
+            : scope === 'all'
+              ? mode === 'close'
+                ? '確認整天關閉'
+                : '確認整天開啟'
+              : mode === 'close'
+                ? '確認關閉區間'
+                : '確認開啟區間'}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Studio({
   signedIn,
   shopId,
@@ -1304,8 +1650,10 @@ export default function Studio({
   const [toast, setToast] = useState('');
   const [tab, setTab] = useState<TabKey>('calendar');
   const [busy, setBusy] = useState(false);
-  const [modal, setModal] = useState(false);
-  const [timeInput, setTimeInput] = useState('18:00, 18:15, 18:30, 18:45');
+  const [rangeModalMode, setRangeModalMode] = useState<'close' | 'open' | null>(
+    null,
+  );
+  const [ownerDaySheetOpen, setOwnerDaySheetOpen] = useState(false);
   const [newName, setNewName] = useState('我的美甲工作室');
   const [pick, setPick] = useState<Slot | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
@@ -2082,146 +2430,91 @@ export default function Studio({
                     month={month}
                     slots={slots}
                     selected={selected}
-                    onSelect={setSelected}
+                    slotInterval={slotInterval}
+                    onSelect={(d) => {
+                      setSelected(d);
+                      if (
+                        typeof window !== 'undefined' &&
+                        window.innerWidth <= 1000
+                      ) {
+                        setOwnerDaySheetOpen(true);
+                      }
+                    }}
                   />
                 </section>
 
                 <aside className="card day-panel">
-                  <div className="day-panel-title">
-                    <h2>{selected.replace(/-/g, ' / ')}</h2>
-                    <p>
-                      {
-                        selectedSlots.filter((s) => s.status === 'open').length
-                      }{' '}
-                      格可約 ·{' '}
-                      {
-                        selectedSlots.filter(
-                          (s) => s.status === 'pending' || s.status === 'booked',
-                        ).length
-                      }{' '}
-                      筆預約
-                    </p>
-                  </div>
-
-                  <div className="day-panel-actions">
-                    <button
-                      type="button"
-                      className="btn ghost"
-                      disabled={
-                        busy ||
-                        !selectedSlots.some((s) => s.status === 'open')
-                      }
-                      onClick={() =>
-                        void act(
-                          { action: 'close_day', date: selected },
-                          '已關閉當天剩餘空檔',
+                  <DayScheduleContent
+                    selected={selected}
+                    selectedSlots={selectedSlots}
+                    services={services}
+                    busy={busy}
+                    onCloseRange={() => setRangeModalMode('close')}
+                    onOpenRange={() => setRangeModalMode('open')}
+                    onCancelBooking={(slotId) => {
+                      if (
+                        !confirm(
+                          '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
                         )
+                      ) {
+                        return;
                       }
-                    >
-                      全天關閉
-                    </button>
-                    <button
-                      type="button"
-                      className="btn dashed"
-                      onClick={() => setModal(true)}
-                    >
-                      <Plus size={15} />
-                      臨時加開
-                    </button>
-                  </div>
-
-                  {(() => {
-                    const toggleable = selectedSlots.filter(
-                      (s) => s.status === 'open' || s.status === 'closed',
-                    );
-                    const bookings = selectedSlots.filter(
-                      (s) => s.status === 'pending' || s.status === 'booked',
-                    );
-                    const hourMap = new Map<string, Slot[]>();
-                    for (const s of selectedSlots) {
-                      const hr = s.time.slice(0, 2);
-                      if (!hourMap.has(hr)) hourMap.set(hr, []);
-                      hourMap.get(hr)!.push(s);
-                    }
-                    const hours = [...hourMap.entries()].sort(([a], [b]) =>
-                      a.localeCompare(b),
-                    );
-
-                    if (!selectedSlots.length) {
-                      return (
-                        <div className="empty">
-                          <CalendarDays size={32} strokeWidth={1.2} />
-                          <p>這天尚未開放時段</p>
-                        </div>
+                      void act(
+                        { action: 'cancel', slotId },
+                        actionMessages.cancel || '已取消預約',
                       );
-                    }
-
-                    return (
-                      <>
-                        {toggleable.length > 0 && (
-                          <div className="day-slot-hours">
-                            {hours.map(([hr, list]) => (
-                              <div className="day-hour-row" key={hr}>
-                                <span className="day-hour-label">{hr}:00</span>
-                                <div className="day-hour-grid">
-                                  {list.map((s) => {
-                                    const canToggle =
-                                      s.status === 'open' ||
-                                      s.status === 'closed';
-                                    return (
-                                      <button
-                                        type="button"
-                                        key={s.id}
-                                        disabled={busy || !canToggle}
-                                        className={`slot-pill ${s.status}`}
-                                        title={
-                                          canToggle
-                                            ? s.status === 'open'
-                                              ? '點擊關閉'
-                                              : '點擊重新開放'
-                                            : s.customer || statuses[s.status]
-                                        }
-                                        onClick={() => {
-                                          if (!canToggle) return;
-                                          void act(
-                                            {
-                                              action: 'toggle_slot',
-                                              slotId: s.id,
-                                            },
-                                            s.status === 'open'
-                                              ? `已關閉 ${s.time}`
-                                              : `已重新開放 ${s.time}`,
-                                          );
-                                        }}
-                                      >
-                                        {s.time}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {bookings.length > 0 && (
-                          <div className="slot-list">
-                            {bookings.map((s) => (
-                              <SlotRow
-                                key={s.id}
-                                slot={s}
-                                services={services}
-                                busy={busy}
-                                act={act}
-                                onConfirmed={openConfirmMessageModal}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
+                    }}
+                  />
                 </aside>
               </div>
+              {ownerDaySheetOpen && (
+                <div
+                  className="bottom-sheet-backdrop owner-day-sheet"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setOwnerDaySheetOpen(false);
+                    }
+                  }}
+                >
+                  <div
+                    className="bottom-sheet"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="當日預約與排班"
+                  >
+                    <div className="bottom-sheet-handle" />
+                    <button
+                      type="button"
+                      className="icon-btn owner-sheet-close"
+                      aria-label="關閉"
+                      onClick={() => setOwnerDaySheetOpen(false)}
+                    >
+                      <X size={18} />
+                    </button>
+                    <DayScheduleContent
+                      selected={selected}
+                      selectedSlots={selectedSlots}
+                      services={services}
+                      busy={busy}
+                      onCloseRange={() => setRangeModalMode('close')}
+                      onOpenRange={() => setRangeModalMode('open')}
+                      onCancelBooking={(slotId) => {
+                        if (
+                          !confirm(
+                            '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
+                          )
+                        ) {
+                          return;
+                        }
+                        void act(
+                          { action: 'cancel', slotId },
+                          actionMessages.cancel || '已取消預約',
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -2483,79 +2776,33 @@ export default function Studio({
         </main>
       </div>
 
-      {modal && (
-        <Modal title="臨時加開時段" onClose={() => setModal(false)}>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await act(
-                  {
-                    action: 'add',
-                    date: selected,
-                    times: timeInput.split(/[,，\s]+/).filter(Boolean),
-                  },
-                  '臨時時段已加開',
-                );
-                setModal(false);
-              } catch {}
-            }}
-          >
-            <label>
-              日期
-              <input
-                type="date"
-                min={dateNow()}
-                value={selected}
-                required
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelected(val);
-                  if (val) {
-                    const nextMonth = val.slice(0, 7);
-                    monthRef.current = nextMonth;
-                    setMonth(nextMonth);
-                  }
-                }}
-              />
-            </label>
-            <label>
-              加開時間
-              <textarea
-                value={timeInput}
-                onChange={(e) => setTimeInput(e.target.value)}
-                placeholder="18:00, 18:15, 18:30, 18:45"
-                required
-              />
-            </label>
-            <div className="quick-times">
-              {['18:00', '19:00', '20:00', '21:00'].map((t) => (
-                <button
-                  type="button"
-                  key={t}
-                  onClick={() => {
-                    const base = timeToMinutes(t);
-                    const iv = shop.slot_interval || 15;
-                    const block: string[] = [];
-                    for (let m = base; m < base + 60; m += iv) {
-                      block.push(minutesToTime(m));
-                    }
-                    setTimeInput((v) => {
-                      const existing = v.split(/[,，\s]+/).filter(Boolean);
-                      return [...new Set([...existing, ...block])].join(', ');
-                    });
-                  }}
-                >
-                  + {t}（1 小時）
-                </button>
-              ))}
-            </div>
-            <button type="submit" className="btn primary" disabled={busy}>
-              {busy ? '新增中…' : '確認加開'}
-              <Plus size={17} />
-            </button>
-          </form>
-        </Modal>
+      {rangeModalMode && (
+        <SlotRangeModal
+          mode={rangeModalMode}
+          date={selected}
+          slotInterval={slotInterval}
+          busy={busy}
+          onClose={() => setRangeModalMode(null)}
+          onSubmit={async ({ allDay, startTime, endTime }) => {
+            try {
+              const action =
+                rangeModalMode === 'close' ? 'close_range' : 'open_range';
+              const msg =
+                rangeModalMode === 'close'
+                  ? allDay
+                    ? '已整天關閉預約'
+                    : '已關閉指定區間'
+                  : allDay
+                    ? '已整天開啟預約'
+                    : '已開啟指定區間';
+              await act(
+                { action, date: selected, allDay, startTime, endTime },
+                msg,
+              );
+              setRangeModalMode(null);
+            } catch {}
+          }}
+        />
       )}
 
       {confirmModal && (

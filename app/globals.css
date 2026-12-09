@@ -5039,6 +5039,161 @@ button.stat-card:hover {
   width: 100%;
 }
 
+/* Owner Calendar Simplified Cells, Day Booked Cards & Range Modal */
+.calendar-slot.closed-range {
+  background: var(--cream);
+  color: var(--muted);
+  text-decoration: line-through;
+  justify-content: center;
+  font-size: 9.5px;
+  padding: 3px 4px;
+}
+
+.no-slot.closed-day {
+  color: var(--pink-deep);
+  font-weight: 600;
+}
+
+.day-booked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.day-booked-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--cream);
+}
+
+.day-booked-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.day-booked-head strong {
+  font-size: 16px;
+  color: var(--green-darkest);
+}
+
+.day-booked-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.day-booked-meta b {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.day-booked-meta span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.day-booked-meta em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green);
+}
+
+.day-booked-empty {
+  padding: 28px 12px;
+}
+
+.owner-day-sheet .bottom-sheet {
+  padding-top: 14px;
+}
+
+.owner-sheet-close {
+  position: absolute;
+  right: 18px;
+  top: 22px;
+}
+
+.range-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.range-modal-date {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--green);
+  text-align: center;
+}
+
+.range-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  background: var(--cream);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.range-mode-tabs button {
+  border: 0;
+  background: transparent;
+  padding: 9px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.range-mode-tabs button.active {
+  background: var(--green);
+  color: #ffffff;
+}
+
+.range-pickers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.range-picker-group > span {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--green);
+  margin-bottom: 6px;
+}
+
+.time-picker-12h {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+.time-picker-12h select {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  background: var(--cream);
+  color: var(--ink);
+}
+
+@media (max-width: 1000px) {
+  .day-panel {
+    display: none;
+  }
+}
+
 @media (max-width: 700px) {
   .sheet-time-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
