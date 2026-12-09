@@ -4261,8 +4261,130 @@ button.stat-card:hover {
 
 /* Business Hours & Category Services */
 .hours-settings-card,
+.auto-open-card,
 .services-settings-card {
   grid-column: 1 / -1;
+}
+
+.auto-open-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-width: 280px;
+  margin-top: 14px;
+  background: var(--cream);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.auto-open-toggle button {
+  border: 0;
+  background: transparent;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.auto-open-toggle button.active {
+  background: var(--green);
+  color: #ffffff;
+}
+
+.auto-open-picker-block {
+  margin-top: 18px;
+}
+
+.auto-open-day-grid {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.auto-open-day-grid button {
+  border: 1px solid var(--border);
+  background: var(--cream);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 9px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.auto-open-day-grid button:hover {
+  border-color: var(--green);
+}
+
+.auto-open-day-grid button.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+.auto-open-wheel-wrap {
+  display: none;
+  position: relative;
+  height: 190px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--cream);
+  overflow: hidden;
+}
+
+.auto-open-wheel-highlight {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 38px;
+  transform: translateY(-50%);
+  border-radius: 10px;
+  background: var(--green-soft);
+  border: 1.5px solid var(--green);
+  pointer-events: none;
+}
+
+.auto-open-wheel {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  padding: 76px 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.auto-open-wheel-item {
+  width: 100%;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  scroll-snap-align: center;
+  cursor: pointer;
+}
+
+.auto-open-wheel-item.active {
+  color: var(--green-darkest);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+@media (max-width: 700px) {
+  .auto-open-day-grid {
+    display: none;
+  }
+  .auto-open-wheel-wrap {
+    display: block;
+  }
 }
 
 .hours-field {

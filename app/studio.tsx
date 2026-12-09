@@ -56,6 +56,9 @@ type Shop = {
   open_time?: string | null;
   close_time?: string | null;
   slot_interval?: number | null;
+  auto_open_enabled?: number | null;
+  auto_open_day?: number | null;
+  auto_open_last_month?: string | null;
 };
 
 type ServiceCategory = {
@@ -952,6 +955,133 @@ function BusinessHoursCard({
           disabled={busy || !openDays.length}
         >
           儲存營業時間 <Check size={16} />
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function AutoOpenCard({
+  shop,
+  busy,
+  onSave,
+}: {
+  shop: Shop;
+  busy: boolean;
+  onSave: (payload: {
+    auto_open_enabled: boolean;
+    auto_open_day: number;
+  }) => Promise<void>;
+}) {
+  const [enabled, setEnabled] = useState(!!shop.auto_open_enabled);
+  const [day, setDay] = useState(
+    shop.auto_open_day && shop.auto_open_day >= 1 && shop.auto_open_day <= 31
+      ? shop.auto_open_day
+      : 20,
+  );
+  const wheelRef = useRef<HTMLDivElement>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ITEM_HEIGHT = 38;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const el = wheelRef.current;
+    if (el) {
+      el.scrollTop = (day - 1) * ITEM_HEIGHT;
+    }
+  }, [enabled, day]);
+
+  function handleWheelScroll() {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      const el = wheelRef.current;
+      if (!el) return;
+      const idx = Math.round(el.scrollTop / ITEM_HEIGHT);
+      const nextDay = Math.min(31, Math.max(1, idx + 1));
+      setDay(nextDay);
+    }, 90);
+  }
+
+  return (
+    <section className="card settings-card auto-open-card">
+      <h2>每月自動開放預約</h2>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          await onSave({
+            auto_open_enabled: enabled,
+            auto_open_day: day,
+          });
+        }}
+      >
+        <div className="auto-open-toggle">
+          <button
+            type="button"
+            className={enabled ? 'active' : ''}
+            onClick={() => setEnabled(true)}
+          >
+            開啟
+          </button>
+          <button
+            type="button"
+            className={!enabled ? 'active' : ''}
+            onClick={() => setEnabled(false)}
+          >
+            不開啟
+          </button>
+        </div>
+
+        {enabled && (
+          <div className="auto-open-picker-block">
+            <span className="hours-label">
+              每月自動開放日期：<strong>{day} 號</strong>
+            </span>
+
+            {/* Desktop clickable day grid */}
+            <div className="auto-open-day-grid">
+              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                <button
+                  type="button"
+                  key={d}
+                  className={day === d ? 'active' : ''}
+                  onClick={() => setDay(d)}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile vertical scroll-snap wheel */}
+            <div className="auto-open-wheel-wrap">
+              <div className="auto-open-wheel-highlight" />
+              <div
+                ref={wheelRef}
+                className="auto-open-wheel"
+                onScroll={handleWheelScroll}
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <button
+                    type="button"
+                    key={d}
+                    className={`auto-open-wheel-item ${day === d ? 'active' : ''}`}
+                    onClick={() => {
+                      setDay(d);
+                      wheelRef.current?.scrollTo({
+                        top: (d - 1) * ITEM_HEIGHT,
+                        behavior: 'smooth',
+                      });
+                    }}
+                  >
+                    每月 {d} 號
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button type="submit" className="btn primary" disabled={busy}>
+          儲存自動開放設定 <Check size={16} />
         </button>
       </form>
     </section>
@@ -2427,20 +2557,22 @@ export default function Studio({
                   <div className="calendar-toolbar">
                     <MonthSwitch month={month} setMonth={editMonth} />
                     <div className="toolbar-end">
-                      <button
-                        type="button"
-                        className="btn ghost apply-hours-btn"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(
-                            { action: 'apply_month_hours', month },
-                            `已套用營業時間開放 ${monthLabel(month)}`,
-                          )
-                        }
-                      >
-                        <Sparkles size={14} />
-                        套用營業時間開放本月
-                      </button>
+                      {!shop.auto_open_enabled && (
+                        <button
+                          type="button"
+                          className="btn ghost apply-hours-btn"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(
+                              { action: 'apply_month_hours', month },
+                              `已套用營業時間開放 ${monthLabel(month)}`,
+                            )
+                          }
+                        >
+                          <Sparkles size={14} />
+                          套用營業時間開放本月
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="text-btn"
@@ -2793,6 +2925,22 @@ export default function Studio({
                     await act(
                       { action: 'save_hours', ...payload },
                       '營業時間已儲存',
+                    );
+                  } catch {}
+                }}
+              />
+
+              <AutoOpenCard
+                key={`${shop.auto_open_enabled || 0}|${shop.auto_open_day || 20}`}
+                shop={shop}
+                busy={busy}
+                onSave={async (payload) => {
+                  try {
+                    await act(
+                      { action: 'save_auto_open', ...payload },
+                      payload.auto_open_enabled
+                        ? `已開啟每月 ${payload.auto_open_day} 號自動開放`
+                        : '已關閉自動開放，改為手動開放',
                     );
                   } catch {}
                 }}
