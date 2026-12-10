@@ -533,8 +533,8 @@ const tabDescriptions: Record<TabKey, string> = {
 };
 
 const actionMessages: Record<string, string> = {
-  confirm: '預約已確認，請聯繫客人告知結果',
-  reject: '已婉拒並重新開放時段，請聯繫客人',
+  confirm: '預約已確認',
+  reject: '已婉拒並重新開放',
   close: '時段已移除',
   remove: '時段已移除',
   reopen: '時段已重新開放',
@@ -1922,7 +1922,39 @@ export default function Studio({
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [toastState, setToastState] = useState<{
+    id: number;
+    message: string;
+    leaving: boolean;
+  } | null>(null);
+  const toastTimersRef = useRef<{
+    exit?: ReturnType<typeof setTimeout>;
+    clear?: ReturnType<typeof setTimeout>;
+  }>({});
+  const toastSeqRef = useRef(0);
+  const setToast = useCallback((msg: string) => {
+    if (toastTimersRef.current.exit) {
+      clearTimeout(toastTimersRef.current.exit);
+    }
+    if (toastTimersRef.current.clear) {
+      clearTimeout(toastTimersRef.current.clear);
+    }
+    const text = msg.trim();
+    if (!text) {
+      setToastState(null);
+      return;
+    }
+    const id = ++toastSeqRef.current;
+    setToastState({ id, message: text, leaving: false });
+    toastTimersRef.current.exit = setTimeout(() => {
+      setToastState((prev) =>
+        prev && prev.id === id ? { ...prev, leaving: true } : prev,
+      );
+    }, 3200);
+    toastTimersRef.current.clear = setTimeout(() => {
+      setToastState((prev) => (prev && prev.id === id ? null : prev));
+    }, 3520);
+  }, []);
   const [tab, setTab] = useState<TabKey>('calendar');
   const [busy, setBusy] = useState(false);
   const [rangeModalMode, setRangeModalMode] = useState<'close' | 'open' | null>(
@@ -2061,11 +2093,12 @@ export default function Studio({
   }, [customer, dateSheetOpen, refresh]);
 
   useEffect(() => {
-    if (toast) {
-      const id = setTimeout(() => setToast(''), 4500);
-      return () => clearTimeout(id);
-    }
-  }, [toast]);
+    const timers = toastTimersRef.current;
+    return () => {
+      if (timers.exit) clearTimeout(timers.exit);
+      if (timers.clear) clearTimeout(timers.clear);
+    };
+  }, []);
 
   const scrollAnimRef = useRef<number | null>(null);
 
@@ -2198,6 +2231,23 @@ export default function Studio({
   );
   const pending = slots.filter((s) => s.status === 'pending');
   const booked = slots.filter((s) => s.status === 'booked');
+  const todayStr = dateNow();
+  const todayBooked = booked
+    .filter((s) => s.date === todayStr)
+    .sort((a, b) => a.time.localeCompare(b.time));
+  const nextTodaySlot =
+    todayBooked.find((s) => `${s.date}T${s.time}` >= now) || null;
+  const todaySubLabel = !todayStr.startsWith(month)
+    ? `${Number(month.slice(5))} 月檢視中`
+    : nextTodaySlot
+      ? `下一位 ${nextTodaySlot.time}`
+      : todayBooked.length > 0
+        ? '今日排程已完成'
+        : '今日暫無預約';
+  const monthShortTag = `${Number(month.slice(5))} 月`;
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const todayWeekday = weekdays[new Date(ty, tm - 1, td).getDay()] || '';
+  const todayDateTag = `${tm}/${td} 週${todayWeekday}`;
 
   const notice = (
     <>
@@ -2209,10 +2259,24 @@ export default function Studio({
           </button>
         </div>
       )}
-      {toast && (
-        <div className="toast" role="status">
-          <CheckCircle2 size={18} />
-          {toast}
+      {toastState && (
+        <div
+          key={toastState.id}
+          className={`toast-viewport ${toastState.leaving ? 'is-leaving' : 'is-entering'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="toast">
+            <span className="toast-text">{toastState.message}</span>
+            <span className="toast-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path
+                  className="toast-check-path"
+                  d="M6.5 12.6L10.3 16.4L17.8 8.4"
+                />
+              </svg>
+            </span>
+          </div>
         </div>
       )}
     </>
@@ -2251,7 +2315,7 @@ export default function Studio({
               try {
                 await act(
                   { action: 'create', name: newName },
-                  '工作室已建立，來新增第一個時段吧',
+                  '工作室已建立',
                 );
               } catch {}
             }}
@@ -2718,21 +2782,15 @@ export default function Studio({
             <>
               <div className="stats">
                 <div className="stat-card">
-                  <div className="stat-col-left">
-                    <span>
-                      本月已確認
-                      <br />
-                      預約筆數
-                    </span>
-                    <i className="stat-arrow up">↑</i>
+                  <span className="stat-bar green" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">本月已確認</span>
+                    <strong className="stat-value">
+                      {booked.length}
+                      <small>筆</small>
+                    </strong>
                   </div>
-                  <strong>
-                    {booked.length.toString().padStart(2, '0')}
-                    <small>筆預約</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge green">已確認</em>
-                  </div>
+                  <span className="stat-meta">{monthShortTag}</span>
                 </div>
                 <button
                   type="button"
@@ -2742,41 +2800,42 @@ export default function Studio({
                     setTab('requests');
                   }}
                 >
-                  <div className="stat-col-left">
-                    <span>
-                      等待你的
-                      <br />
-                      確認申請
-                    </span>
-                    <i className="stat-arrow pink">↓</i>
+                  <span className="stat-bar pink" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">待確認申請</span>
+                    <strong className="stat-value">
+                      {pending.length}
+                      <small>筆</small>
+                    </strong>
                   </div>
-                  <strong>
-                    {pending.length.toString().padStart(2, '0')}
-                    <small>筆申請</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge pink">
-                      {pending.length ? `+${pending.length} 待辦` : '0 待辦'}
-                    </em>
-                  </div>
+                  <span
+                    className={`stat-action ${pending.length > 0 ? 'active' : ''}`}
+                  >
+                    {pending.length > 0 ? '去處理' : '查看'}
+                  </span>
                 </button>
-                <div className="stat-card">
-                  <div className="stat-col-left">
-                    <span>
-                      本月可預約
-                      <br />
-                      開放空檔
-                    </span>
-                    <i className="stat-arrow up">↑</i>
+                <button
+                  type="button"
+                  className="stat-card stat-card-featured"
+                  onClick={() => {
+                    const curMonth = todayStr.slice(0, 7);
+                    if (month !== curMonth) {
+                      editMonth(curMonth);
+                    }
+                    setSelected(todayStr);
+                  }}
+                >
+                  <span className="stat-bar light" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">今日預約</span>
+                    <strong className="stat-value">
+                      {todayBooked.length}
+                      <small>筆</small>
+                    </strong>
+                    <span className="stat-sub">{todaySubLabel}</span>
                   </div>
-                  <strong>
-                    {futureOpen.length.toString().padStart(2, '0')}
-                    <small>個時段</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge green">開放中</em>
-                  </div>
-                </div>
+                  <span className="stat-meta light">{todayDateTag}</span>
+                </button>
                 <button
                   type="button"
                   className="poster-promo"
@@ -2819,7 +2878,7 @@ export default function Studio({
                           onClick={() =>
                             void act(
                               { action: 'apply_month_hours', month },
-                              `已套用營業時間開放 ${monthLabel(month)}`,
+                              `已開放 ${Number(month.slice(5))} 月時段`,
                             )
                           }
                         >
@@ -2949,58 +3008,38 @@ export default function Studio({
             <>
               <div className="stats requests-stats">
                 <div className="stat-card">
-                  <div className="stat-col-left">
-                    <span>
-                      待確認
-                      <br />
-                      預約申請
-                    </span>
-                    <i className="stat-arrow pink">↓</i>
+                  <span className="stat-bar pink" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">待確認申請</span>
+                    <strong className="stat-value">
+                      {pending.length}
+                      <small>筆</small>
+                    </strong>
                   </div>
-                  <strong>
-                    {pending.length.toString().padStart(2, '0')}
-                    <small>筆待確認</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge pink">優先處理</em>
-                    <p>當月統計</p>
-                  </div>
+                  <span className="stat-meta">{monthShortTag}</span>
                 </div>
                 <div className="stat-card">
-                  <div className="stat-col-left">
-                    <span>
-                      已確認
-                      <br />
-                      預約總數
-                    </span>
-                    <i className="stat-arrow up">↑</i>
+                  <span className="stat-bar green" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">本月已確認</span>
+                    <strong className="stat-value">
+                      {booked.length}
+                      <small>筆</small>
+                    </strong>
                   </div>
-                  <strong>
-                    {booked.length.toString().padStart(2, '0')}
-                    <small>筆已確認</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge green">已安排</em>
-                    <p>當月統計</p>
-                  </div>
+                  <span className="stat-meta">{monthShortTag}</span>
                 </div>
-                <div className="stat-card">
-                  <div className="stat-col-left">
-                    <span>
-                      尚可預約
-                      <br />
-                      開放時段
-                    </span>
-                    <i className="stat-arrow up">↑</i>
+                <div className="stat-card stat-card-featured">
+                  <span className="stat-bar light" aria-hidden="true" />
+                  <div className="stat-body">
+                    <span className="stat-label">今日預約</span>
+                    <strong className="stat-value">
+                      {todayBooked.length}
+                      <small>筆</small>
+                    </strong>
+                    <span className="stat-sub">{todaySubLabel}</span>
                   </div>
-                  <strong>
-                    {futureOpen.length.toString().padStart(2, '0')}
-                    <small>個空檔</small>
-                  </strong>
-                  <div className="stat-col-right">
-                    <em className="stat-badge green">開放中</em>
-                    <p>當月統計</p>
-                  </div>
+                  <span className="stat-meta light">{todayDateTag}</span>
                 </div>
               </div>
 
@@ -3101,7 +3140,7 @@ export default function Studio({
                   editingThemeRef.current = false;
                   await act(
                     { action: 'theme', theme: nextTheme },
-                    '品牌配色已儲存，客人預約頁與製圖已同步更新',
+                    '主題配色已儲存',
                   );
                   try {
                     localStorage.setItem(
@@ -3190,15 +3229,9 @@ export default function Studio({
                 busy={busy}
                 onSave={async (payload) => {
                   try {
-                    const advanceNote =
-                      payload.min_advance_days > 0
-                        ? `，需提前 ${payload.min_advance_days} 天預約`
-                        : '，當天皆可預約';
                     await act(
                       { action: 'save_auto_open', ...payload },
-                      payload.auto_open_enabled
-                        ? `已儲存：每月 ${payload.auto_open_day} 號自動開放${advanceNote}`
-                        : `已儲存：改為手動開放${advanceNote}`,
+                      '排程開放設定已儲存',
                     );
                   } catch {}
                 }}
@@ -4449,7 +4482,7 @@ function Poster({
       URL.revokeObjectURL(url);
     };
     img.onerror = () => {
-      notify('無法讀取圖片，請使用 JPG、PNG 或 WebP');
+      notify('圖片格式不支援');
       URL.revokeObjectURL(url);
     };
     img.src = url;
@@ -4513,7 +4546,7 @@ function Poster({
       a.download = `${shop.name}-${month}-可預約時刻表.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      notify('IG 時刻表已產生，請查看下載項目');
+      notify('時刻表已下載');
     }, 'image/png');
   }
 
