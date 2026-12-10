@@ -2327,29 +2327,128 @@ button.stat-card:hover {
   text-decoration: underline;
 }
 
-.toast {
+.toast-viewport {
   position: fixed;
-  bottom: 28px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 100;
-  background: var(--green);
-  color: #ffffff;
-  border: 2px solid var(--pink);
-  border-radius: 999px;
-  box-shadow: 0 10px 30px rgba(22, 38, 31, 0.25);
-  padding: 13px 22px;
-  font-size: 13px;
-  font-weight: 600;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  z-index: 220;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: calc(100% - 32px);
-  width: max-content;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
 }
 
-.toast svg {
-  color: var(--pink);
+.toast {
+  background: var(--green);
+  color: #ffffff;
+  border: 1.5px solid var(--pink);
+  border-radius: 999px;
+  box-shadow:
+    0 12px 30px rgba(22, 38, 31, 0.22),
+    0 3px 10px rgba(22, 38, 31, 0.12);
+  padding: 10px 12px 10px 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, 100%);
+  width: fit-content;
+  pointer-events: auto;
+  will-change: transform, opacity;
+}
+
+.toast-viewport.is-entering .toast {
+  animation: toastEnter 0.36s cubic-bezier(0.21, 1.02, 0.73, 1) forwards;
+}
+
+.toast-viewport.is-leaving .toast {
+  animation: toastLeave 0.3s cubic-bezier(0.06, 0.71, 0.55, 1) forwards;
+}
+
+.toast-text {
+  word-break: break-word;
+}
+
+.toast-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--pink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  animation: toastCirclePop 0.32s cubic-bezier(0.175, 0.885, 0.32, 1.275) 0.1s both;
+}
+
+.toast-check svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.toast-check-path {
+  stroke: var(--green);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: toastCheckDraw 0.28s cubic-bezier(0.65, 0, 0.45, 1) 0.24s forwards;
+}
+
+@keyframes toastEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -20px, 0) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastLeave {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.88);
+  }
+}
+
+@keyframes toastCirclePop {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotate(-30deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes toastCheckDraw {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-viewport.is-entering .toast,
+  .toast-viewport.is-leaving .toast,
+  .toast-check,
+  .toast-check-path {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
 }
 
 .loading-page {
