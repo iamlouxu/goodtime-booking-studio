@@ -14,6 +14,7 @@ type ShopRow = {
   auto_open_enabled?: number | null;
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
+  min_advance_days?: number | null;
 };
 
 const DEFAULT_OPEN_DAYS = [2, 3, 4, 5, 6, 0];
@@ -45,6 +46,7 @@ async function ensureSchema() {
     "CREATE TABLE IF NOT EXISTS service_categories (id text PRIMARY KEY NOT NULL, shop_id text NOT NULL, name text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)",
     "ALTER TABLE services ADD COLUMN category_id text",
     "ALTER TABLE services ADD COLUMN price integer",
+    "ALTER TABLE shops ADD COLUMN min_advance_days integer DEFAULT 0",
   ];
   for (const sql of statements) {
     try {
@@ -58,6 +60,12 @@ async function ensureSchema() {
 
 const nowLocal = () =>
   new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16);
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
 
 const validDate = (d: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(d) &&
@@ -122,6 +130,13 @@ function normalizeShop(shop: ShopRow) {
         ? shop.auto_open_day
         : 20,
     auto_open_last_month: shop.auto_open_last_month || null,
+    min_advance_days:
+      typeof shop.min_advance_days === "number" &&
+      Number.isInteger(shop.min_advance_days) &&
+      shop.min_advance_days >= 0 &&
+      shop.min_advance_days <= 30
+        ? shop.min_advance_days
+        : 0,
   };
 }
 
@@ -134,11 +149,13 @@ type ShopHoursConfig = {
   auto_open_enabled?: number | null;
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
+  min_advance_days?: number | null;
 };
 
 async function applyMonthHoursForShop(
   shop: ShopHoursConfig,
   month: string,
+  previousInterval?: number | null,
 ): Promise<number> {
   const openDays = parseOpenDays(shop.open_days);
   const openTime = shop.open_time || DEFAULT_OPEN_TIME;
@@ -147,6 +164,10 @@ async function applyMonthHoursForShop(
     shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
       ? shop.slot_interval
       : DEFAULT_SLOT_INTERVAL;
+  const prevInterval =
+    previousInterval && [15, 30, 60].includes(previousInterval)
+      ? previousInterval
+      : interval;
 
   const startMins = timeToMinutes(openTime);
   const endMins = timeToMinutes(closeTime);
@@ -156,6 +177,42 @@ async function applyMonthHoursForShop(
   const daysInMonth = new Date(year, mon, 0).getDate();
   const nowStr = nowLocal();
   const nowTs = Date.now();
+
+  const existingAll = await db()
+    .prepare(
+      "SELECT id, date, time, status FROM slots WHERE shop_id = ? AND date LIKE ?",
+    )
+    .bind(shop.id, month + "-%")
+    .all<{ id: string; date: string; time: string; status: string }>();
+
+  const dayStats = new Map<string, { hasOpen: boolean; hasClosed: boolean }>();
+  const closedRangesByDate = new Map<string, Array<[number, number]>>();
+  const existingOpen: Array<{ id: string; date: string; time: string }> = [];
+
+  for (const row of existingAll.results) {
+    const stat = dayStats.get(row.date) || {
+      hasOpen: false,
+      hasClosed: false,
+    };
+    if (row.status === "open") {
+      stat.hasOpen = true;
+      existingOpen.push({ id: row.id, date: row.date, time: row.time });
+    } else if (row.status === "closed") {
+      stat.hasClosed = true;
+      const cStart = timeToMinutes(row.time);
+      const list = closedRangesByDate.get(row.date) || [];
+      list.push([cStart, cStart + prevInterval]);
+      closedRangesByDate.set(row.date, list);
+    }
+    dayStats.set(row.date, stat);
+  }
+
+  const fullClosedDays = new Set<string>();
+  for (const [dateStr, stat] of dayStats.entries()) {
+    if (stat.hasClosed && !stat.hasOpen) {
+      fullClosedDays.add(dateStr);
+    }
+  }
 
   const times: string[] = [];
   for (let m = startMins; m < endMins; m += interval) {
@@ -167,8 +224,17 @@ async function applyMonthHoursForShop(
     const dt = new Date(year, mon - 1, day);
     if (!openDays.includes(dt.getDay())) continue;
     const dateStr = `${month}-${String(day).padStart(2, "0")}`;
+    if (fullClosedDays.has(dateStr)) continue;
+    const closedRanges = closedRangesByDate.get(dateStr) || [];
+
     for (const t of times) {
       if (`${dateStr}T${t}` <= nowStr) continue;
+      const tMins = timeToMinutes(t);
+      const inClosedRange = closedRanges.some(
+        ([cStart, cEnd]) => tMins >= cStart && tMins < cEnd,
+      );
+      if (inClosedRange) continue;
+
       stmts.push(
         db()
           .prepare(
@@ -179,19 +245,13 @@ async function applyMonthHoursForShop(
     }
   }
 
-  const existingOpen = await db()
-    .prepare(
-      "SELECT id, date, time FROM slots WHERE shop_id = ? AND date LIKE ? AND status = 'open'",
-    )
-    .bind(shop.id, month + "-%")
-    .all<{ id: string; date: string; time: string }>();
-
-  for (const row of existingOpen.results) {
+  for (const row of existingOpen) {
     const [ry, rm, rd] = row.date.split("-").map(Number);
     const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
     const tMins = timeToMinutes(row.time);
     const outsideHours = tMins < startMins || tMins >= endMins;
-    if (!openDays.includes(dayOfWeek) || outsideHours) {
+    const offGrid = (tMins - startMins) % interval !== 0;
+    if (!openDays.includes(dayOfWeek) || outsideHours || offGrid) {
       stmts.push(
         db()
           .prepare(
@@ -253,7 +313,7 @@ export async function GET(req: Request) {
     let owner = false;
 
     const shopCols =
-      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month";
+      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days";
 
     if (id) {
       shop = await db()
@@ -360,9 +420,13 @@ export async function POST(req: Request) {
       const slotId = String(b.slotId || "");
 
       const shopRow = await db()
-        .prepare("SELECT id, slot_interval FROM shops WHERE id = ?")
+        .prepare("SELECT id, slot_interval, min_advance_days FROM shops WHERE id = ?")
         .bind(shopId)
-        .first<{ id: string; slot_interval?: number | null }>();
+        .first<{
+          id: string;
+          slot_interval?: number | null;
+          min_advance_days?: number | null;
+        }>();
       if (!shopRow) {
         return fail("找不到這間工作室", 404);
       }
@@ -370,6 +434,13 @@ export async function POST(req: Request) {
         shopRow.slot_interval && [15, 30, 60].includes(shopRow.slot_interval)
           ? shopRow.slot_interval
           : DEFAULT_SLOT_INTERVAL;
+      const minAdvanceDays =
+        typeof shopRow.min_advance_days === "number" &&
+        Number.isInteger(shopRow.min_advance_days) &&
+        shopRow.min_advance_days > 0 &&
+        shopRow.min_advance_days <= 30
+          ? shopRow.min_advance_days
+          : 0;
 
       let durationMinutes = 0;
       if (serviceId) {
@@ -394,6 +465,20 @@ export async function POST(req: Request) {
 
       if (!targetSlot) {
         return fail("這個時段剛被預約、已關閉或已過期，請選其他時間", 409);
+      }
+
+      if (minAdvanceDays > 0) {
+        const minBookableDate = addDaysToDateStr(
+          nowLocal().slice(0, 10),
+          minAdvanceDays,
+        );
+        if (targetSlot.date < minBookableDate) {
+          const shortDate = `${Number(minBookableDate.slice(5, 7))}/${Number(minBookableDate.slice(8))}`;
+          return fail(
+            `此工作室需提前 ${minAdvanceDays} 天預約，最早可預約 ${shortDate} 起`,
+            409,
+          );
+        }
       }
 
       const startMins = timeToMinutes(targetSlot.time);
@@ -495,7 +580,7 @@ export async function POST(req: Request) {
 
     const shop = await db()
       .prepare(
-        "SELECT id, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month FROM shops WHERE owner = ?",
+        "SELECT id, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days FROM shops WHERE owner = ?",
       )
       .bind(user.userId)
       .first<ShopHoursConfig>();
@@ -562,18 +647,37 @@ export async function POST(req: Request) {
         return fail("時段間隔僅支援 15、30 或 60 分鐘");
       }
 
+      const previousInterval = shop.slot_interval;
+      const openDaysJson = JSON.stringify(openDays);
+
       await db()
         .prepare(
           "UPDATE shops SET open_days = ?, open_time = ?, close_time = ?, slot_interval = ? WHERE id = ?",
         )
-        .bind(
-          JSON.stringify(openDays),
-          openTime,
-          closeTime,
-          interval,
-          shop.id,
-        )
+        .bind(openDaysJson, openTime, closeTime, interval, shop.id)
         .run();
+
+      const currentMonth = nowLocal().slice(0, 7);
+      const openedMonths = await db()
+        .prepare(
+          "SELECT DISTINCT substr(date, 1, 7) AS m FROM slots WHERE shop_id = ? AND date >= ?",
+        )
+        .bind(shop.id, `${currentMonth}-01`)
+        .all<{ m: string }>();
+
+      const updatedShop: ShopHoursConfig = {
+        ...shop,
+        open_days: openDaysJson,
+        open_time: openTime,
+        close_time: closeTime,
+        slot_interval: interval,
+      };
+
+      for (const row of openedMonths.results) {
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(row.m)) {
+          await applyMonthHoursForShop(updatedShop, row.m, previousInterval);
+        }
+      }
 
       return Response.json({ ok: true });
     }
@@ -585,11 +689,26 @@ export async function POST(req: Request) {
         return fail("自動開放日期需介於 1～31 號之間");
       }
 
+      const hasMinAdvance = Object.prototype.hasOwnProperty.call(
+        b,
+        "min_advance_days",
+      );
+      const minAdvanceDays = hasMinAdvance
+        ? Number(b.min_advance_days)
+        : shop.min_advance_days || 0;
+      if (
+        !Number.isInteger(minAdvanceDays) ||
+        minAdvanceDays < 0 ||
+        minAdvanceDays > 30
+      ) {
+        return fail("提前預約天數需介於 0～30 天之間");
+      }
+
       await db()
         .prepare(
-          "UPDATE shops SET auto_open_enabled = ?, auto_open_day = ? WHERE id = ?",
+          "UPDATE shops SET auto_open_enabled = ?, auto_open_day = ?, min_advance_days = ? WHERE id = ?",
         )
-        .bind(enabled ? 1 : 0, day, shop.id)
+        .bind(enabled ? 1 : 0, day, minAdvanceDays, shop.id)
         .run();
 
       if (enabled) {
@@ -597,6 +716,7 @@ export async function POST(req: Request) {
           ...shop,
           auto_open_enabled: 1,
           auto_open_day: day,
+          min_advance_days: minAdvanceDays,
         });
       }
 

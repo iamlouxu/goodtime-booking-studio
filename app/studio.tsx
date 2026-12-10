@@ -66,6 +66,7 @@ type Shop = {
   auto_open_enabled?: number | null;
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
+  min_advance_days?: number | null;
 };
 
 type ServiceCategory = {
@@ -143,7 +144,11 @@ function canBookStartSlot(
   daySlots: Slot[],
   interval: number,
   nowStr: string,
+  minBookableDate?: string,
 ): boolean {
+  if (minBookableDate && slot.date < minBookableDate) {
+    return false;
+  }
   if (slot.status !== 'open' || `${slot.date}T${slot.time}` <= nowStr) {
     return false;
   }
@@ -538,6 +543,15 @@ const actionMessages: Record<string, string> = {
 
 const twNow = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16);
 const dateNow = () => twNow().slice(0, 10);
+function addDaysToDateStr(dateStr: string, offsetDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return dt.toISOString().slice(0, 10);
+}
+function formatShortMonthDay(dateStr: string): string {
+  const [, m, d] = dateStr.split('-').map(Number);
+  return `${m}/${d}`;
+}
 const monthLabel = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
 const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -659,6 +673,7 @@ function Calendar({
   customer = false,
   serviceDuration = 0,
   slotInterval = 15,
+  minBookableDate,
 }: {
   month: string;
   slots: Slot[];
@@ -667,6 +682,7 @@ function Calendar({
   customer?: boolean;
   serviceDuration?: number;
   slotInterval?: number;
+  minBookableDate?: string;
 }) {
   const now = twNow();
   const today = dateNow();
@@ -682,7 +698,14 @@ function Calendar({
           if (!d) return <div className="day blank" key={'blank' + i} />;
           const allForDay = slots.filter((s) => s.date === d);
           const open = allForDay.filter((s) =>
-            canBookStartSlot(s, serviceDuration, allForDay, slotInterval, now),
+            canBookStartSlot(
+              s,
+              serviceDuration,
+              allForDay,
+              slotInterval,
+              now,
+              minBookableDate,
+            ),
           );
 
           if (!customer) {
@@ -978,6 +1001,7 @@ function AutoOpenCard({
   onSave: (payload: {
     auto_open_enabled: boolean;
     auto_open_day: number;
+    min_advance_days: number;
   }) => Promise<void>;
 }) {
   const [enabled, setEnabled] = useState(!!shop.auto_open_enabled);
@@ -986,9 +1010,29 @@ function AutoOpenCard({
       ? shop.auto_open_day
       : 20,
   );
+  const initialAdvanceDays =
+    typeof shop.min_advance_days === 'number' &&
+    shop.min_advance_days >= 0 &&
+    shop.min_advance_days <= 30
+      ? shop.min_advance_days
+      : 0;
+  const advancePresets = [
+    { days: 0, label: '當天可約' },
+    { days: 1, label: '1 天後' },
+    { days: 2, label: '2 天後' },
+    { days: 3, label: '3 天後' },
+    { days: 7, label: '7 天後' },
+    { days: 14, label: '14 天後' },
+  ];
+  const [minAdvanceDays, setMinAdvanceDays] = useState(initialAdvanceDays);
+  const [useCustomAdvance, setUseCustomAdvance] = useState(
+    !advancePresets.some((p) => p.days === initialAdvanceDays),
+  );
   const wheelRef = useRef<HTMLDivElement>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ITEM_HEIGHT = 38;
+  const todayStr = dateNow();
+  const previewEarliest = addDaysToDateStr(todayStr, minAdvanceDays);
 
   useEffect(() => {
     if (!enabled) return;
@@ -1011,84 +1055,171 @@ function AutoOpenCard({
 
   return (
     <section className="card settings-card auto-open-card">
-      <h2>每月自動開放預約</h2>
+      <h2>排程開放管理</h2>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
           await onSave({
             auto_open_enabled: enabled,
             auto_open_day: day,
+            min_advance_days: minAdvanceDays,
           });
         }}
       >
-        <div className="auto-open-toggle">
-          <button
-            type="button"
-            className={enabled ? 'active' : ''}
-            onClick={() => setEnabled(true)}
-          >
-            開啟
-          </button>
-          <button
-            type="button"
-            className={!enabled ? 'active' : ''}
-            onClick={() => setEnabled(false)}
-          >
-            不開啟
-          </button>
-        </div>
+        <div className="schedule-rule-block">
+          <span className="hours-label">每月自動開放下個月預約</span>
+          <div className="auto-open-toggle">
+            <button
+              type="button"
+              className={enabled ? 'active' : ''}
+              onClick={() => setEnabled(true)}
+            >
+              開啟
+            </button>
+            <button
+              type="button"
+              className={!enabled ? 'active' : ''}
+              onClick={() => setEnabled(false)}
+            >
+              不開啟
+            </button>
+          </div>
 
-        {enabled && (
-          <div className="auto-open-picker-block">
-            <span className="hours-label">
-              每月自動開放日期：<strong>{day} 號</strong>
-            </span>
+          {enabled && (
+            <div className="auto-open-picker-block">
+              <span className="hours-label">
+                每月自動開放日期：<strong>{day} 號</strong>
+              </span>
 
-            {/* Desktop clickable day grid */}
-            <div className="auto-open-day-grid">
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                <button
-                  type="button"
-                  key={d}
-                  className={day === d ? 'active' : ''}
-                  onClick={() => setDay(d)}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-
-            {/* Mobile vertical scroll-snap wheel */}
-            <div className="auto-open-wheel-wrap">
-              <div className="auto-open-wheel-highlight" />
-              <div
-                ref={wheelRef}
-                className="auto-open-wheel"
-                onScroll={handleWheelScroll}
-              >
+              {/* Desktop clickable day grid */}
+              <div className="auto-open-day-grid">
                 {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                   <button
                     type="button"
                     key={d}
-                    className={`auto-open-wheel-item ${day === d ? 'active' : ''}`}
-                    onClick={() => {
-                      setDay(d);
-                      wheelRef.current?.scrollTo({
-                        top: (d - 1) * ITEM_HEIGHT,
-                        behavior: 'smooth',
-                      });
-                    }}
+                    className={day === d ? 'active' : ''}
+                    onClick={() => setDay(d)}
                   >
-                    每月 {d} 號
+                    {d}
                   </button>
                 ))}
               </div>
+
+              {/* Mobile vertical scroll-snap wheel */}
+              <div className="auto-open-wheel-wrap">
+                <div className="auto-open-wheel-highlight" />
+                <div
+                  ref={wheelRef}
+                  className="auto-open-wheel"
+                  onScroll={handleWheelScroll}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <button
+                      type="button"
+                      key={d}
+                      className={`auto-open-wheel-item ${day === d ? 'active' : ''}`}
+                      onClick={() => {
+                        setDay(d);
+                        wheelRef.current?.scrollTo({
+                          top: (d - 1) * ITEM_HEIGHT,
+                          behavior: 'smooth',
+                        });
+                      }}
+                    >
+                      每月 {d} 號
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
+          )}
+        </div>
+
+        <hr className="schedule-rule-divider" />
+
+        <div className="schedule-rule-block">
+          <span className="hours-label">提前預約天數限制</span>
+
+          <div className="advance-days-presets">
+            {advancePresets.map((preset) => (
+              <button
+                type="button"
+                key={preset.days}
+                className={
+                  !useCustomAdvance && minAdvanceDays === preset.days
+                    ? 'active'
+                    : ''
+                }
+                onClick={() => {
+                  setMinAdvanceDays(preset.days);
+                  setUseCustomAdvance(false);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
-        )}
+
+          <div className="advance-days-stepper-row">
+            <span className="advance-days-stepper-label">自訂天數</span>
+            <div className="advance-days-stepper">
+              <button
+                type="button"
+                aria-label="減少天數"
+                disabled={minAdvanceDays <= 0}
+                onClick={() => {
+                  setUseCustomAdvance(true);
+                  setMinAdvanceDays((prev) => Math.max(0, prev - 1));
+                }}
+              >
+                −
+              </button>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={30}
+                value={minAdvanceDays}
+                aria-label="提前預約天數"
+                onChange={(e) => {
+                  setUseCustomAdvance(true);
+                  const val = Number(e.target.value);
+                  if (Number.isNaN(val)) {
+                    setMinAdvanceDays(0);
+                  } else {
+                    setMinAdvanceDays(Math.min(30, Math.max(0, Math.trunc(val))));
+                  }
+                }}
+              />
+              <button
+                type="button"
+                aria-label="增加天數"
+                disabled={minAdvanceDays >= 30}
+                onClick={() => {
+                  setUseCustomAdvance(true);
+                  setMinAdvanceDays((prev) => Math.min(30, prev + 1));
+                }}
+              >
+                ＋
+              </button>
+            </div>
+            <span className="advance-days-unit">天（0～30）</span>
+          </div>
+
+          <p className="advance-days-preview">
+            {minAdvanceDays === 0 ? (
+              <>目前不限制提前天數，當天尚未過去的時段皆可預約。</>
+            ) : (
+              <>
+                以今天（{formatShortMonthDay(todayStr)}）為例，客人最早可預約{' '}
+                <strong>{formatShortMonthDay(previewEarliest)}</strong> 起。
+              </>
+            )}
+          </p>
+        </div>
 
         <button type="submit" className="btn primary" disabled={busy}>
-          儲存自動開放設定 <Check size={16} />
+          儲存排程開放設定 <Check size={16} />
         </button>
       </form>
     </section>
@@ -1808,6 +1939,7 @@ export default function Studio({
     bookingId: string;
     lineSent?: boolean;
     lineFallbackUrl?: string;
+    lineError?: string;
   } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     slot: Slot;
@@ -1914,6 +2046,21 @@ export default function Studio({
   }, [refresh, month]);
 
   useEffect(() => {
+    if (!customer || dateSheetOpen) return;
+    const onForeground = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    };
+    window.addEventListener('focus', onForeground);
+    document.addEventListener('visibilitychange', onForeground);
+    return () => {
+      window.removeEventListener('focus', onForeground);
+      document.removeEventListener('visibilitychange', onForeground);
+    };
+  }, [customer, dateSheetOpen, refresh]);
+
+  useEffect(() => {
     if (toast) {
       const id = setTimeout(() => setToast(''), 4500);
       return () => clearTimeout(id);
@@ -2018,9 +2165,21 @@ export default function Studio({
 
   const now = twNow();
   const slotInterval = shop?.slot_interval || 15;
+  const minAdvanceDays =
+    typeof shop?.min_advance_days === 'number' && shop.min_advance_days > 0
+      ? shop.min_advance_days
+      : 0;
+  const minBookableDate =
+    customer && minAdvanceDays > 0
+      ? addDaysToDateStr(dateNow(), minAdvanceDays)
+      : undefined;
   const activeService =
     services.find((s) => s.id === selectedServiceId) || null;
   const activeServiceDuration = activeService?.duration_minutes || slotInterval;
+  const calendarMinDuration =
+    services.length > 0
+      ? Math.min(...services.map((s) => s.duration_minutes))
+      : slotInterval;
   const daySlotsForSelected = slots.filter((s) => s.date === selected);
   const selectedSlots = customer
     ? daySlotsForSelected.filter((s) =>
@@ -2030,6 +2189,7 @@ export default function Studio({
           daySlotsForSelected,
           slotInterval,
           now,
+          minBookableDate,
         ),
       )
     : daySlotsForSelected;
@@ -2167,10 +2327,12 @@ export default function Studio({
                 setPick(null);
                 setSuccess(null);
                 setDateSheetOpen(true);
+                void refresh();
               }}
               customer
-              serviceDuration={activeServiceDuration}
+              serviceDuration={calendarMinDuration}
               slotInterval={slotInterval}
+              minBookableDate={minBookableDate}
             />
           </section>
         </main>
@@ -2181,6 +2343,7 @@ export default function Studio({
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setDateSheetOpen(false);
+                setSelectedServiceId('');
                 setPick(null);
                 setSuccess(null);
               }
@@ -2221,7 +2384,9 @@ export default function Studio({
                       ? '預約內容已自動傳送到 LINE 聊天室，等待店家確認即可！'
                       : success.lineFallbackUrl
                         ? '預約已記錄！請點擊下方按鈕將預約內容傳送到 LINE 通知店家。'
-                        : '送出後仍需等待店家確認，感謝您的預約！'}
+                        : success.lineError
+                          ? `預約已記錄，但未能自動傳送至 LINE 聊天室（${success.lineError}），請直接於官方 LINE 通知店家。`
+                          : '送出後仍需等待店家確認，感謝您的預約！'}
                   </p>
                   {success.lineFallbackUrl && !success.lineSent && (
                     <a
@@ -2238,6 +2403,7 @@ export default function Studio({
                     className={`btn ${success.lineFallbackUrl && !success.lineSent ? '' : 'primary '}sheet-full-btn`}
                     onClick={() => {
                       setDateSheetOpen(false);
+                      setSelectedServiceId('');
                       setPick(null);
                       setSuccess(null);
                       if (success.lineSent) {
@@ -2261,6 +2427,7 @@ export default function Studio({
                       aria-label="關閉"
                       onClick={() => {
                         setDateSheetOpen(false);
+                        setSelectedServiceId('');
                         setPick(null);
                       }}
                     >
@@ -2329,18 +2496,16 @@ export default function Studio({
                           return;
                         }
                         setPhoneError('');
+                        setBusy(true);
                         try {
-                          const j = await act(
-                            {
-                              action: 'book',
-                              shopId: shop.id,
-                              slotId: pick.id,
-                              serviceId: activeService?.id || '',
-                              name: f.get('name'),
-                              phone: normalized,
-                            },
-                            '已送出預約申請',
-                          );
+                          const j = await api({
+                            action: 'book',
+                            shopId: shop.id,
+                            slotId: pick.id,
+                            serviceId: activeService?.id || '',
+                            name: f.get('name'),
+                            phone: normalized,
+                          });
                           if (j.bookingId) {
                             const customerName = String(
                               f.get('name') || '',
@@ -2358,11 +2523,16 @@ export default function Studio({
                               : undefined;
 
                             let lineSent = false;
+                            let lineError: string | undefined;
                             if (liffId) {
-                              lineSent = await sendLiffBookingMessage(
+                              const res = await sendLiffBookingMessage(
                                 liffId,
                                 lineMessage,
                               );
+                              lineSent = res.ok;
+                              if (!res.ok && res.inClient) {
+                                lineError = res.error;
+                              }
                             }
 
                             setSuccess({
@@ -2371,20 +2541,29 @@ export default function Studio({
                               lineFallbackUrl: lineSent
                                 ? undefined
                                 : fallbackUrl,
+                              lineError,
                             });
                             setPhoneInput('');
                             setPhoneError('');
+                            setToast('已送出預約申請');
 
                             if (lineSent) {
-                              window.setTimeout(() => {
-                                closeLiffWindow();
-                              }, 250);
-                            } else if (fallbackUrl) {
+                              closeLiffWindow();
+                              return;
+                            }
+
+                            void refresh();
+                            if (fallbackUrl) {
                               window.location.href = fallbackUrl;
                             }
                           }
-                        } catch {
+                        } catch (err: unknown) {
+                          setToast(
+                            err instanceof Error ? err.message : '操作失敗',
+                          );
                           await refresh();
+                        } finally {
+                          setBusy(false);
                         }
                       }}
                     >
@@ -3006,16 +3185,20 @@ export default function Studio({
               />
 
               <AutoOpenCard
-                key={`${shop.auto_open_enabled || 0}|${shop.auto_open_day || 20}`}
+                key={`${shop.auto_open_enabled || 0}|${shop.auto_open_day || 20}|${shop.min_advance_days || 0}`}
                 shop={shop}
                 busy={busy}
                 onSave={async (payload) => {
                   try {
+                    const advanceNote =
+                      payload.min_advance_days > 0
+                        ? `，需提前 ${payload.min_advance_days} 天預約`
+                        : '，當天皆可預約';
                     await act(
                       { action: 'save_auto_open', ...payload },
                       payload.auto_open_enabled
-                        ? `已開啟每月 ${payload.auto_open_day} 號自動開放`
-                        : '已關閉自動開放，改為手動開放',
+                        ? `已儲存：每月 ${payload.auto_open_day} 號自動開放${advanceNote}`
+                        : `已儲存：改為手動開放${advanceNote}`,
                     );
                   } catch {}
                 }}
