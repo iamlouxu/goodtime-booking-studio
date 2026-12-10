@@ -139,6 +139,7 @@ type ShopHoursConfig = {
 async function applyMonthHoursForShop(
   shop: ShopHoursConfig,
   month: string,
+  previousInterval?: number | null,
 ): Promise<number> {
   const openDays = parseOpenDays(shop.open_days);
   const openTime = shop.open_time || DEFAULT_OPEN_TIME;
@@ -147,6 +148,10 @@ async function applyMonthHoursForShop(
     shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
       ? shop.slot_interval
       : DEFAULT_SLOT_INTERVAL;
+  const prevInterval =
+    previousInterval && [15, 30, 60].includes(previousInterval)
+      ? previousInterval
+      : interval;
 
   const startMins = timeToMinutes(openTime);
   const endMins = timeToMinutes(closeTime);
@@ -156,6 +161,42 @@ async function applyMonthHoursForShop(
   const daysInMonth = new Date(year, mon, 0).getDate();
   const nowStr = nowLocal();
   const nowTs = Date.now();
+
+  const existingAll = await db()
+    .prepare(
+      "SELECT id, date, time, status FROM slots WHERE shop_id = ? AND date LIKE ?",
+    )
+    .bind(shop.id, month + "-%")
+    .all<{ id: string; date: string; time: string; status: string }>();
+
+  const dayStats = new Map<string, { hasOpen: boolean; hasClosed: boolean }>();
+  const closedRangesByDate = new Map<string, Array<[number, number]>>();
+  const existingOpen: Array<{ id: string; date: string; time: string }> = [];
+
+  for (const row of existingAll.results) {
+    const stat = dayStats.get(row.date) || {
+      hasOpen: false,
+      hasClosed: false,
+    };
+    if (row.status === "open") {
+      stat.hasOpen = true;
+      existingOpen.push({ id: row.id, date: row.date, time: row.time });
+    } else if (row.status === "closed") {
+      stat.hasClosed = true;
+      const cStart = timeToMinutes(row.time);
+      const list = closedRangesByDate.get(row.date) || [];
+      list.push([cStart, cStart + prevInterval]);
+      closedRangesByDate.set(row.date, list);
+    }
+    dayStats.set(row.date, stat);
+  }
+
+  const fullClosedDays = new Set<string>();
+  for (const [dateStr, stat] of dayStats.entries()) {
+    if (stat.hasClosed && !stat.hasOpen) {
+      fullClosedDays.add(dateStr);
+    }
+  }
 
   const times: string[] = [];
   for (let m = startMins; m < endMins; m += interval) {
@@ -167,8 +208,17 @@ async function applyMonthHoursForShop(
     const dt = new Date(year, mon - 1, day);
     if (!openDays.includes(dt.getDay())) continue;
     const dateStr = `${month}-${String(day).padStart(2, "0")}`;
+    if (fullClosedDays.has(dateStr)) continue;
+    const closedRanges = closedRangesByDate.get(dateStr) || [];
+
     for (const t of times) {
       if (`${dateStr}T${t}` <= nowStr) continue;
+      const tMins = timeToMinutes(t);
+      const inClosedRange = closedRanges.some(
+        ([cStart, cEnd]) => tMins >= cStart && tMins < cEnd,
+      );
+      if (inClosedRange) continue;
+
       stmts.push(
         db()
           .prepare(
@@ -179,19 +229,13 @@ async function applyMonthHoursForShop(
     }
   }
 
-  const existingOpen = await db()
-    .prepare(
-      "SELECT id, date, time FROM slots WHERE shop_id = ? AND date LIKE ? AND status = 'open'",
-    )
-    .bind(shop.id, month + "-%")
-    .all<{ id: string; date: string; time: string }>();
-
-  for (const row of existingOpen.results) {
+  for (const row of existingOpen) {
     const [ry, rm, rd] = row.date.split("-").map(Number);
     const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
     const tMins = timeToMinutes(row.time);
     const outsideHours = tMins < startMins || tMins >= endMins;
-    if (!openDays.includes(dayOfWeek) || outsideHours) {
+    const offGrid = (tMins - startMins) % interval !== 0;
+    if (!openDays.includes(dayOfWeek) || outsideHours || offGrid) {
       stmts.push(
         db()
           .prepare(
@@ -562,18 +606,37 @@ export async function POST(req: Request) {
         return fail("時段間隔僅支援 15、30 或 60 分鐘");
       }
 
+      const previousInterval = shop.slot_interval;
+      const openDaysJson = JSON.stringify(openDays);
+
       await db()
         .prepare(
           "UPDATE shops SET open_days = ?, open_time = ?, close_time = ?, slot_interval = ? WHERE id = ?",
         )
-        .bind(
-          JSON.stringify(openDays),
-          openTime,
-          closeTime,
-          interval,
-          shop.id,
-        )
+        .bind(openDaysJson, openTime, closeTime, interval, shop.id)
         .run();
+
+      const currentMonth = nowLocal().slice(0, 7);
+      const openedMonths = await db()
+        .prepare(
+          "SELECT DISTINCT substr(date, 1, 7) AS m FROM slots WHERE shop_id = ? AND date >= ?",
+        )
+        .bind(shop.id, `${currentMonth}-01`)
+        .all<{ m: string }>();
+
+      const updatedShop: ShopHoursConfig = {
+        ...shop,
+        open_days: openDaysJson,
+        open_time: openTime,
+        close_time: closeTime,
+        slot_interval: interval,
+      };
+
+      for (const row of openedMonths.results) {
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(row.m)) {
+          await applyMonthHoursForShop(updatedShop, row.m, previousInterval);
+        }
+      }
 
       return Response.json({ ok: true });
     }

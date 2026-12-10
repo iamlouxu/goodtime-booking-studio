@@ -1914,6 +1914,21 @@ export default function Studio({
   }, [refresh, month]);
 
   useEffect(() => {
+    if (!customer || dateSheetOpen) return;
+    const onForeground = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    };
+    window.addEventListener('focus', onForeground);
+    document.addEventListener('visibilitychange', onForeground);
+    return () => {
+      window.removeEventListener('focus', onForeground);
+      document.removeEventListener('visibilitychange', onForeground);
+    };
+  }, [customer, dateSheetOpen, refresh]);
+
+  useEffect(() => {
     if (toast) {
       const id = setTimeout(() => setToast(''), 4500);
       return () => clearTimeout(id);
@@ -2021,6 +2036,10 @@ export default function Studio({
   const activeService =
     services.find((s) => s.id === selectedServiceId) || null;
   const activeServiceDuration = activeService?.duration_minutes || slotInterval;
+  const calendarMinDuration =
+    services.length > 0
+      ? Math.min(...services.map((s) => s.duration_minutes))
+      : slotInterval;
   const daySlotsForSelected = slots.filter((s) => s.date === selected);
   const selectedSlots = customer
     ? daySlotsForSelected.filter((s) =>
@@ -2167,9 +2186,10 @@ export default function Studio({
                 setPick(null);
                 setSuccess(null);
                 setDateSheetOpen(true);
+                void refresh();
               }}
               customer
-              serviceDuration={activeServiceDuration}
+              serviceDuration={calendarMinDuration}
               slotInterval={slotInterval}
             />
           </section>
@@ -2181,6 +2201,7 @@ export default function Studio({
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setDateSheetOpen(false);
+                setSelectedServiceId('');
                 setPick(null);
                 setSuccess(null);
               }
@@ -2238,6 +2259,7 @@ export default function Studio({
                     className={`btn ${success.lineFallbackUrl && !success.lineSent ? '' : 'primary '}sheet-full-btn`}
                     onClick={() => {
                       setDateSheetOpen(false);
+                      setSelectedServiceId('');
                       setPick(null);
                       setSuccess(null);
                       if (success.lineSent) {
@@ -2261,6 +2283,7 @@ export default function Studio({
                       aria-label="關閉"
                       onClick={() => {
                         setDateSheetOpen(false);
+                        setSelectedServiceId('');
                         setPick(null);
                       }}
                     >
