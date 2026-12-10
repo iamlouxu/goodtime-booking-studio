@@ -10,6 +10,12 @@ export interface LiffClient {
   closeWindow: () => void;
 }
 
+export interface LiffSendResult {
+  ok: boolean;
+  inClient: boolean;
+  error?: string;
+}
+
 declare global {
   interface Window {
     liff?: LiffClient;
@@ -20,7 +26,10 @@ const LIFF_SDK_URL = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
 const WEEKDAY_ZH = ['日', '一', '二', '三', '四', '五', '六'];
 
 let sdkLoadPromise: Promise<LiffClient | null> | null = null;
-const initPromises = new Map<string, Promise<LiffClient | null>>();
+const initPromises = new Map<
+  string,
+  Promise<{ liff: LiffClient | null; error?: string }>
+>();
 
 export function loadLiffSdk(): Promise<LiffClient | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
@@ -54,21 +63,28 @@ export function loadLiffSdk(): Promise<LiffClient | null> {
   return sdkLoadPromise;
 }
 
-export function initLiff(liffId: string): Promise<LiffClient | null> {
+export function initLiff(
+  liffId: string,
+): Promise<{ liff: LiffClient | null; error?: string }> {
   const trimmed = liffId.trim();
-  if (!trimmed || typeof window === 'undefined') return Promise.resolve(null);
+  if (!trimmed || typeof window === 'undefined') {
+    return Promise.resolve({ liff: null, error: '未設定 LIFF ID' });
+  }
 
   const cached = initPromises.get(trimmed);
   if (cached) return cached;
 
   const promise = (async () => {
     const liff = await loadLiffSdk();
-    if (!liff) return null;
+    if (!liff) {
+      return { liff: null, error: '無法載入 LINE LIFF SDK' };
+    }
     try {
       await liff.init({ liffId: trimmed });
-      return liff;
-    } catch {
-      return null;
+      return { liff };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e || 'LIFF 初始化失敗');
+      return { liff: null, error: msg };
     }
   })();
 
@@ -116,15 +132,21 @@ export function buildLineOaMessageUrl(oaId: string, text: string): string {
 export async function sendLiffBookingMessage(
   liffId: string,
   text: string,
-): Promise<boolean> {
-  const liff = await initLiff(liffId);
-  if (!liff) return false;
+): Promise<LiffSendResult> {
+  const { liff, error: initError } = await initLiff(liffId);
+  if (!liff) {
+    return { ok: false, inClient: false, error: initError || 'LIFF 初始化失敗' };
+  }
+  const inClient = liff.isInClient();
+  if (!inClient) {
+    return { ok: false, inClient: false, error: '目前非 LINE 內建瀏覽器環境' };
+  }
   try {
-    if (!liff.isInClient()) return false;
     await liff.sendMessages([{ type: 'text', text }]);
-    return true;
-  } catch {
-    return false;
+    return { ok: true, inClient: true };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e || '自動傳送訊息失敗');
+    return { ok: false, inClient: true, error: msg };
   }
 }
 

@@ -1939,6 +1939,7 @@ export default function Studio({
     bookingId: string;
     lineSent?: boolean;
     lineFallbackUrl?: string;
+    lineError?: string;
   } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     slot: Slot;
@@ -2383,7 +2384,9 @@ export default function Studio({
                       ? '預約內容已自動傳送到 LINE 聊天室，等待店家確認即可！'
                       : success.lineFallbackUrl
                         ? '預約已記錄！請點擊下方按鈕將預約內容傳送到 LINE 通知店家。'
-                        : '送出後仍需等待店家確認，感謝您的預約！'}
+                        : success.lineError
+                          ? `預約已記錄，但未能自動傳送至 LINE 聊天室（${success.lineError}），請直接於官方 LINE 通知店家。`
+                          : '送出後仍需等待店家確認，感謝您的預約！'}
                   </p>
                   {success.lineFallbackUrl && !success.lineSent && (
                     <a
@@ -2493,18 +2496,16 @@ export default function Studio({
                           return;
                         }
                         setPhoneError('');
+                        setBusy(true);
                         try {
-                          const j = await act(
-                            {
-                              action: 'book',
-                              shopId: shop.id,
-                              slotId: pick.id,
-                              serviceId: activeService?.id || '',
-                              name: f.get('name'),
-                              phone: normalized,
-                            },
-                            '已送出預約申請',
-                          );
+                          const j = await api({
+                            action: 'book',
+                            shopId: shop.id,
+                            slotId: pick.id,
+                            serviceId: activeService?.id || '',
+                            name: f.get('name'),
+                            phone: normalized,
+                          });
                           if (j.bookingId) {
                             const customerName = String(
                               f.get('name') || '',
@@ -2522,11 +2523,16 @@ export default function Studio({
                               : undefined;
 
                             let lineSent = false;
+                            let lineError: string | undefined;
                             if (liffId) {
-                              lineSent = await sendLiffBookingMessage(
+                              const res = await sendLiffBookingMessage(
                                 liffId,
                                 lineMessage,
                               );
+                              lineSent = res.ok;
+                              if (!res.ok && res.inClient) {
+                                lineError = res.error;
+                              }
                             }
 
                             setSuccess({
@@ -2535,20 +2541,29 @@ export default function Studio({
                               lineFallbackUrl: lineSent
                                 ? undefined
                                 : fallbackUrl,
+                              lineError,
                             });
                             setPhoneInput('');
                             setPhoneError('');
+                            setToast('已送出預約申請');
 
                             if (lineSent) {
-                              window.setTimeout(() => {
-                                closeLiffWindow();
-                              }, 250);
-                            } else if (fallbackUrl) {
+                              closeLiffWindow();
+                              return;
+                            }
+
+                            void refresh();
+                            if (fallbackUrl) {
                               window.location.href = fallbackUrl;
                             }
                           }
-                        } catch {
+                        } catch (err: unknown) {
+                          setToast(
+                            err instanceof Error ? err.message : '操作失敗',
+                          );
                           await refresh();
+                        } finally {
+                          setBusy(false);
                         }
                       }}
                     >
