@@ -5832,10 +5832,26 @@ button.stat-card-featured:hover {
   padding-top: 14px;
 }
 
+.owner-day-sheet .day-panel-title {
+  background: transparent;
+  border-radius: 0;
+  padding: 6px 44px 10px;
+  margin-bottom: 12px;
+  text-align: center;
+  color: var(--ink);
+}
+
+.owner-day-sheet .day-panel-title h2 {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0;
+}
+
 .owner-sheet-close {
   position: absolute;
   right: 18px;
-  top: 22px;
+  top: 24px;
 }
 
 .range-modal-form {
