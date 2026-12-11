@@ -249,6 +249,11 @@ label > span {
 }
 
 .text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
   padding: 6px 12px;
