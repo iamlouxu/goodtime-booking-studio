@@ -1328,23 +1328,25 @@ button.stat-card-featured:hover {
 }
 
 .day-panel-title {
-  padding: 16px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, var(--green) 0%, var(--green-mid) 100%);
-  color: #ffffff;
-  margin-bottom: 16px;
+  padding: 6px 0 12px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: center;
+  margin-bottom: 12px;
 }
 
 .day-panel-title .eyebrow {
   font-size: 9px;
   letter-spacing: 1.5px;
-  color: var(--pink);
+  color: var(--muted);
 }
 
 .day-panel h2 {
-  font-size: 20px;
-  color: #ffffff;
-  margin: 6px 0 4px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0;
 }
 
 .day-panel h2 small {
