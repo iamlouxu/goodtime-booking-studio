@@ -802,6 +802,122 @@ function Calendar({
   );
 }
 
+function PosterFlipCard({
+  month,
+  onOpen,
+}: {
+  month: string;
+  onOpen: () => void;
+}) {
+  const [flipDir, setFlipDir] = useState<'left' | 'right' | 'top' | 'bottom'>(
+    'right',
+  );
+  const [flipped, setFlipped] = useState(false);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoveredRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    };
+  }, []);
+
+  function detectEdge(
+    e: React.PointerEvent<HTMLButtonElement>,
+  ): 'left' | 'right' | 'top' | 'bottom' {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const y = (e.clientY - rect.top) / Math.max(rect.height, 1);
+    const dLeft = x;
+    const dRight = 1 - x;
+    const dTop = y;
+    const dBottom = 1 - y;
+    const min = Math.min(dLeft, dRight, dTop, dBottom);
+    if (min === dLeft) return 'left';
+    if (min === dRight) return 'right';
+    if (min === dTop) return 'top';
+    return 'bottom';
+  }
+
+  function handlePointerEnter(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.pointerType !== 'mouse') return;
+    hoveredRef.current = true;
+    setFlipDir(detectEdge(e));
+    setFlipped(true);
+  }
+
+  function handlePointerLeave(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.pointerType !== 'mouse') return;
+    hoveredRef.current = false;
+    setFlipped(false);
+  }
+
+  function handleClick() {
+    if (hoveredRef.current || flipped) {
+      onOpen();
+      return;
+    }
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    setFlipDir('right');
+    setFlipped(true);
+    tapTimerRef.current = setTimeout(() => {
+      onOpen();
+    }, 480);
+  }
+
+  const axis = flipDir === 'top' || flipDir === 'bottom' ? 'x' : 'y';
+
+  return (
+    <button
+      type="button"
+      className={`poster-promo poster-flip ${flipped ? 'is-flipped' : ''}`}
+      data-dir={flipDir}
+      data-axis={axis}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onClick={handleClick}
+      aria-label="一鍵製作 IG 時刻表，立即前往製圖"
+    >
+      <span className="poster-flip-inner">
+        <span className="poster-face poster-front">
+          <span className="poster-sweep" aria-hidden="true" />
+          <div className="promo-left">
+            <strong>
+              一鍵製作
+              <br />
+              IG 時刻表
+            </strong>
+            <p>自動帶入本月空檔 · 支援貼文與限動</p>
+          </div>
+          <div className="mini-poster" aria-hidden="true">
+            <b className="mini-poster-month">{month.slice(5)}</b>
+            <span className="mini-poster-date">
+              {month.slice(0, 4)} · {Number(month.slice(5))} 月
+            </span>
+            <div className="mini-poster-grid">
+              {Array.from({ length: 21 }, (_, idx) => (
+                <i
+                  key={idx}
+                  className={idx % 4 === 1 || idx % 5 === 2 ? 'has-slot' : ''}
+                />
+              ))}
+            </div>
+          </div>
+        </span>
+
+        <span className="poster-face poster-back">
+          <span className="poster-sweep" aria-hidden="true" />
+          <span className="poster-back-inner">
+            <strong>立即前往製圖</strong>
+            <span className="poster-back-divider" aria-hidden="true" />
+            <p>點擊套用主題配色一鍵匯出</p>
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function Welcome() {
   return (
     <div className="welcome">
@@ -2226,9 +2342,6 @@ export default function Studio({
         ),
       )
     : daySlotsForSelected;
-  const futureOpen = slots.filter(
-    (s) => s.status === 'open' && s.date + 'T' + s.time > now,
-  );
   const pending = slots.filter((s) => s.status === 'pending');
   const booked = slots.filter((s) => s.status === 'booked');
   const todayStr = dateNow();
@@ -2838,33 +2951,10 @@ export default function Studio({
                   </div>
                   <span className="stat-meta">{todayDateTag}</span>
                 </button>
-                <button
-                  type="button"
-                  className="poster-promo"
-                  onClick={() => setTab('poster')}
-                >
-                  <div className="promo-left">
-                    <span>
-                      Available Studio Poster <Sparkles size={14} />
-                    </span>
-                    <strong>
-                      一鍵製作
-                      <br />
-                      IG 時刻表 <ArrowUpRight size={18} />
-                    </strong>
-                    <p>
-                      本月共有 <b>{futureOpen.length} 個空檔</b> 可匯出成貼文
-                    </p>
-                  </div>
-                  <div className="mini-poster">
-                    <Flower2 size={22} strokeWidth={1.3} />
-                    <b>{month.slice(5)}</b>
-                    <span>AVAILABILITY</span>
-                    <div>
-                      · · · · · · ·<br />· · · · · · ·
-                    </div>
-                  </div>
-                </button>
+                <PosterFlipCard
+                  month={month}
+                  onOpen={() => setTab('poster')}
+                />
               </div>
 
               <div className="calendar-layout">
