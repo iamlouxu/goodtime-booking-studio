@@ -1403,38 +1403,44 @@ function ServiceAccordionList({
                 className={`service-accordion-arrow ${isOpen ? 'open' : ''}`}
               />
             </button>
-            {isOpen && (
-              <div className="service-accordion-items">
-                {group.items.map((svc) => {
-                  const active = svc.id === selectedId;
-                  return (
-                    <button
-                      type="button"
-                      key={svc.id}
-                      className={`service-pick-card ${active ? 'active' : ''}`}
-                      onClick={() => onSelect(svc.id)}
-                    >
-                      <div className="service-pick-info">
-                        <strong>{svc.name}</strong>
-                        <span className="service-pick-meta">
-                          <Clock3 size={13} />
-                          {formatDuration(svc.duration_minutes)}
-                          {svc.price !== null &&
-                            svc.price !== undefined && (
-                              <em>{formatPrice(svc.price)}</em>
-                            )}
-                        </span>
-                      </div>
-                      {active && (
-                        <span className="service-pick-check">
-                          <Check size={14} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+            <div
+              className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
+              aria-hidden={!isOpen}
+            >
+              <div className="accordion-collapse-inner">
+                <div className="service-accordion-items">
+                  {group.items.map((svc) => {
+                    const active = svc.id === selectedId;
+                    return (
+                      <button
+                        type="button"
+                        key={svc.id}
+                        tabIndex={isOpen ? 0 : -1}
+                        className={`service-pick-card ${active ? 'active' : ''}`}
+                        onClick={() => onSelect(svc.id)}
+                      >
+                        <div className="service-pick-info">
+                          <strong>{svc.name}</strong>
+                          <span className="service-pick-meta">
+                            <Clock3 size={13} />
+                            {formatDuration(svc.duration_minutes)}
+                            {svc.price !== null &&
+                              svc.price !== undefined && (
+                                <em>{formatPrice(svc.price)}</em>
+                              )}
+                          </span>
+                        </div>
+                        {active && (
+                          <span className="service-pick-check">
+                            <Check size={14} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            )}
+            </div>
           </div>
         );
       })}
@@ -1618,8 +1624,12 @@ function ServicesSettingsCard({
                     className={`category-accordion-chevron ${isOpen ? 'rotated' : ''}`}
                   />
                 </button>
-                {isOpen && (
-                  <div className="category-accordion-body">
+                <div
+                  className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
+                  aria-hidden={!isOpen}
+                >
+                  <div className="accordion-collapse-inner">
+                    <div className="category-accordion-body">
                     <div className="category-edit-bar">
                       <label className="category-name-input-wrap">
                         <Pencil size={14} aria-hidden="true" />
@@ -1792,7 +1802,8 @@ function ServicesSettingsCard({
                   )}
                     </div>
                   </div>
-                )}
+                  </div>
+                </div>
               </div>
             );
           })}

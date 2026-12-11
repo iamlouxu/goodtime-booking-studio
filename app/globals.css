@@ -5226,6 +5226,53 @@ button.stat-card-featured:hover {
   color: var(--green);
 }
 
+.accordion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
+    visibility 0s linear 0.34s;
+}
+
+.accordion-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.28s ease 0.04s,
+    visibility 0s linear 0s;
+}
+
+.accordion-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.accordion-collapse-inner > .category-accordion-body,
+.accordion-collapse-inner > .service-accordion-items {
+  transform: translateY(-4px);
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.accordion-collapse.is-open .accordion-collapse-inner > .category-accordion-body,
+.accordion-collapse.is-open .accordion-collapse-inner > .service-accordion-items {
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accordion-collapse,
+  .accordion-collapse.is-open,
+  .accordion-collapse-inner > .category-accordion-body,
+  .accordion-collapse-inner > .service-accordion-items {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
 .category-accordion-body {
   padding: 14px 16px 16px;
 }
