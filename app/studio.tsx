@@ -42,6 +42,7 @@ import {
   sendLiffBookingMessage,
 } from '@/lib/liff';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
+import { SlidingPillGroup } from '@/components/sliding-pill-group';
 
 type Slot = {
   id: string;
@@ -1196,22 +1197,15 @@ function AutoOpenCard({
       >
         <div className="schedule-rule-block">
           <span className="hours-label">每月自動開放下個月預約</span>
-          <div className="auto-open-toggle">
-            <button
-              type="button"
-              className={enabled ? 'active' : ''}
-              onClick={() => setEnabled(true)}
-            >
-              開啟
-            </button>
-            <button
-              type="button"
-              className={!enabled ? 'active' : ''}
-              onClick={() => setEnabled(false)}
-            >
-              不開啟
-            </button>
-          </div>
+          <SlidingPillGroup
+            className="auto-open-toggle"
+            value={enabled ? 'on' : 'off'}
+            onChange={(next) => setEnabled(next === 'on')}
+            items={[
+              { key: 'on', content: '開啟' },
+              { key: 'off', content: '不開啟' },
+            ]}
+          />
 
           {enabled && (
             <div className="auto-open-picker-block">
@@ -1958,22 +1952,18 @@ function SlotRangeModal({
           {Number(date.slice(8))} 日
         </p>
 
-        <div className="range-mode-tabs">
-          <button
-            type="button"
-            className={scope === 'range' ? 'active' : ''}
-            onClick={() => setScope('range')}
-          >
-            選擇區間
-          </button>
-          <button
-            type="button"
-            className={scope === 'all' ? 'active' : ''}
-            onClick={() => setScope('all')}
-          >
-            {mode === 'close' ? '整天關閉' : '整天開啟'}
-          </button>
-        </div>
+        <SlidingPillGroup
+          className="range-mode-tabs"
+          value={scope}
+          onChange={setScope}
+          items={[
+            { key: 'range', content: '選擇區間' },
+            {
+              key: 'all',
+              content: mode === 'close' ? '整天關閉' : '整天開啟',
+            },
+          ]}
+        />
 
         {scope === 'range' && (
           <div className="range-pickers">
@@ -3177,18 +3167,17 @@ export default function Studio({
                     <h2>預約列表</h2>
                   </div>
                   <MonthSwitch month={month} setMonth={editMonth} />
-                  <div className="filters">
-                    {['pending', 'booked', 'all'].map((s) => (
-                      <button
-                        type="button"
-                        className={requestFilter === s ? 'active' : ''}
-                        key={s}
-                        onClick={() => setRequestFilter(s)}
-                      >
-                        {s === 'all' ? '全部預約' : statuses[s]}
-                      </button>
-                    ))}
-                  </div>
+                  <SlidingPillGroup
+                    className="filters"
+                    value={requestFilter}
+                    onChange={setRequestFilter}
+                    items={(['pending', 'booked', 'all'] as const).map(
+                      (s) => ({
+                        key: s,
+                        content: s === 'all' ? '全部預約' : statuses[s],
+                      }),
+                    )}
+                  />
                 </div>
                 {(() => {
                   const bookingRows = slots.filter(
@@ -4705,22 +4694,25 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
           <label>選擇圖片尺寸</label>
-          <div className="poster-format-options">
-            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
-              const item = POSTER_FORMATS[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={format === key ? 'active' : ''}
-                  onClick={() => setFormat(key)}
-                >
-                  <b>{item.ratio}</b>
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <SlidingPillGroup
+            className="poster-format-options"
+            value={format}
+            onChange={setFormat}
+            items={(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map(
+              (key) => {
+                const item = POSTER_FORMATS[key];
+                return {
+                  key,
+                  content: (
+                    <>
+                      <b>{item.ratio}</b>
+                      <span>{item.label}</span>
+                    </>
+                  ),
+                };
+              },
+            )}
+          />
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
@@ -4790,24 +4782,31 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
           <label>配色與背景明暗</label>
-          <div className="tone-options">
-            <button
-              type="button"
-              onClick={() => setTone('cream')}
-              className={tone === 'cream' ? 'active' : ''}
-            >
-              <i />
-              淺底奶油
-            </button>
-            <button
-              type="button"
-              onClick={() => setTone('cocoa')}
-              className={tone === 'cocoa' ? 'active' : ''}
-            >
-              <i />
-              深底主題
-            </button>
-          </div>
+          <SlidingPillGroup
+            className="tone-options"
+            value={tone}
+            onChange={setTone}
+            items={[
+              {
+                key: 'cream',
+                content: (
+                  <>
+                    <i />
+                    淺底奶油
+                  </>
+                ),
+              },
+              {
+                key: 'cocoa',
+                content: (
+                  <>
+                    <i />
+                    深底主題
+                  </>
+                ),
+              },
+            ]}
+          />
           <label className="range-label">
             文字底色遮罩 <span>{opacity}%</span>
             <input
