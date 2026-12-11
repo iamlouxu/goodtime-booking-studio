@@ -40,6 +40,7 @@ import {
   initLiff,
   sendLiffBookingMessage,
 } from '@/lib/liff';
+import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 
 type Slot = {
   id: string;
@@ -479,13 +480,21 @@ function derivePalette(theme: ThemeColors) {
   };
 }
 
-function applyThemeToDocument(theme: ThemeColors) {
+function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
   if (typeof document === 'undefined') return;
   const vars = derivePalette(theme);
   const root = document.documentElement;
   Object.entries(vars).forEach(([k, v]) => {
     root.style.setProperty(k, v);
   });
+  if (cacheScope) {
+    try {
+      localStorage.setItem(
+        `goodtime_theme_vars_${cacheScope}`,
+        JSON.stringify(vars),
+      );
+    } catch {}
+  }
 }
 
 function parseShopTheme(raw?: string | null): ThemeColors {
@@ -2103,21 +2112,30 @@ export default function Studio({
   const sheetRef = useRef<HTMLDivElement>(null);
   const timesSectionRef = useRef<HTMLDivElement>(null);
   const formSectionRef = useRef<HTMLFormElement>(null);
+  const skipInitialThemeApplyRef = useRef(true);
 
   useEffect(() => {
-    const cacheKey = `goodtime_theme_${shopId || 'owner'}`;
+    const scope = shopId || 'owner';
+    const cacheKey = `goodtime_theme_${scope}`;
     try {
       const cached = localStorage.getItem(cacheKey);
       if (cached) {
         const parsed = parseShopTheme(cached);
-        applyThemeToDocument(parsed);
+        setTheme(parsed);
+        applyThemeToDocument(parsed, scope);
+        return;
       }
     } catch {}
+    applyThemeToDocument(DEFAULT_THEME);
   }, [shopId]);
 
   useEffect(() => {
-    applyThemeToDocument(theme);
-  }, [theme]);
+    if (skipInitialThemeApplyRef.current) {
+      skipInitialThemeApplyRef.current = false;
+      return;
+    }
+    applyThemeToDocument(theme, shopId || 'owner');
+  }, [theme, shopId]);
 
   useEffect(() => {
     if (customer && liffId) {
@@ -2399,13 +2417,7 @@ export default function Studio({
     return (
       <div className="loading-page">
         <Brand />
-        {error ? (
-          notice
-        ) : (
-          <p>
-            <RefreshCw className="spin" size={20} /> 正在整理你的時光…
-          </p>
-        )}
+        {error ? notice : <LiquidClockLoader />}
       </div>
     );
   }
@@ -2989,20 +3001,6 @@ export default function Studio({
                         回到今天
                       </button>
                     </div>
-                  </div>
-                  <div className="legend">
-                    <span>
-                      <i className="open" />
-                      可預約
-                    </span>
-                    <span>
-                      <i className="pending" />
-                      待確認
-                    </span>
-                    <span>
-                      <i className="booked" />
-                      已預約
-                    </span>
                   </div>
                   <Calendar
                     month={month}

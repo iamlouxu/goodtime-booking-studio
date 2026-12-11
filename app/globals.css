@@ -2650,12 +2650,13 @@ button.stat-card-featured:hover {
 }
 
 .loading-page {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  gap: 24px;
+  gap: 28px;
+  padding: 24px;
   background: var(--cream);
 }
 
@@ -2665,6 +2666,118 @@ button.stat-card-featured:hover {
   align-items: center;
   color: var(--green);
   font-weight: 500;
+}
+
+.liquid-clock-wrap {
+  display: grid;
+  place-items: center;
+}
+
+.liquid-clock-svg {
+  display: block;
+  filter: drop-shadow(0 8px 18px rgba(22, 38, 31, 0.1));
+}
+
+.liquid-clock-base {
+  fill: color-mix(in srgb, var(--green) 16%, var(--cream));
+}
+
+.liquid-clock-ring {
+  stroke: var(--green);
+  stroke-width: 1.8;
+  opacity: 0.9;
+}
+
+.liquid-wave-rise {
+  animation: liquidRise 2.6s cubic-bezier(0.42, 0, 0.24, 1) infinite;
+}
+
+.liquid-wave-back {
+  fill: var(--pink);
+  opacity: 0.78;
+  animation: liquidWaveSlide 3.2s linear infinite reverse;
+}
+
+.liquid-wave-front {
+  fill: var(--green);
+  opacity: 0.94;
+  animation: liquidWaveSlide 2.2s linear infinite;
+}
+
+.liquid-clock-ticks line {
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.liquid-clock-hour {
+  transform-origin: 44px 44px;
+  animation: clockSpin 10s linear infinite;
+}
+
+.liquid-clock-hour line {
+  stroke: #ffffff;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+}
+
+.liquid-clock-minute {
+  transform-origin: 44px 44px;
+  animation: clockSpin 2.2s linear infinite;
+}
+
+.liquid-clock-minute line {
+  stroke: #ffffff;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.liquid-clock-pin {
+  fill: var(--green);
+}
+
+@keyframes liquidRise {
+  0% {
+    transform: translateY(62px);
+  }
+  58% {
+    transform: translateY(-2px);
+  }
+  82% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(62px);
+  }
+}
+
+@keyframes liquidWaveSlide {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-88px);
+  }
+}
+
+@keyframes clockSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid-wave-rise,
+  .liquid-wave-back,
+  .liquid-wave-front,
+  .liquid-clock-hour,
+  .liquid-clock-minute {
+    animation-duration: 0.01ms !important;
+  }
 }
 
 .spin {
