@@ -2243,7 +2243,7 @@ export default function Studio({
       ? `下一位 ${nextTodaySlot.time}`
       : todayBooked.length > 0
         ? '今日排程已完成'
-        : '今日暫無預約';
+        : '';
   const monthShortTag = `${Number(month.slice(5))} 月`;
   const [ty, tm, td] = todayStr.split('-').map(Number);
   const todayWeekday = weekdays[new Date(ty, tm - 1, td).getDay()] || '';
@@ -2816,7 +2816,7 @@ export default function Studio({
                 </button>
                 <button
                   type="button"
-                  className="stat-card stat-card-featured"
+                  className="stat-card"
                   onClick={() => {
                     const curMonth = todayStr.slice(0, 7);
                     if (month !== curMonth) {
@@ -2825,16 +2825,18 @@ export default function Studio({
                     setSelected(todayStr);
                   }}
                 >
-                  <span className="stat-bar light" aria-hidden="true" />
+                  <span className="stat-bar green" aria-hidden="true" />
                   <div className="stat-body">
                     <span className="stat-label">今日預約</span>
                     <strong className="stat-value">
                       {todayBooked.length}
                       <small>筆</small>
                     </strong>
-                    <span className="stat-sub">{todaySubLabel}</span>
+                    {todaySubLabel && (
+                      <span className="stat-sub">{todaySubLabel}</span>
+                    )}
                   </div>
-                  <span className="stat-meta light">{todayDateTag}</span>
+                  <span className="stat-meta">{todayDateTag}</span>
                 </button>
                 <button
                   type="button"
@@ -3029,17 +3031,19 @@ export default function Studio({
                   </div>
                   <span className="stat-meta">{monthShortTag}</span>
                 </div>
-                <div className="stat-card stat-card-featured">
-                  <span className="stat-bar light" aria-hidden="true" />
+                <div className="stat-card">
+                  <span className="stat-bar green" aria-hidden="true" />
                   <div className="stat-body">
                     <span className="stat-label">今日預約</span>
                     <strong className="stat-value">
                       {todayBooked.length}
                       <small>筆</small>
                     </strong>
-                    <span className="stat-sub">{todaySubLabel}</span>
+                    {todaySubLabel && (
+                      <span className="stat-sub">{todaySubLabel}</span>
+                    )}
                   </div>
-                  <span className="stat-meta light">{todayDateTag}</span>
+                  <span className="stat-meta">{todayDateTag}</span>
                 </div>
               </div>
 
