@@ -94,7 +94,6 @@ export default function LiffEntry({
         placeItems: 'center',
         padding: '24px',
         textAlign: 'center',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
       <div>
