@@ -32,6 +32,7 @@ import {
   Palette,
   RotateCcw,
   Eye,
+  Pencil,
 } from 'lucide-react';
 import {
   buildLineOaMessageUrl,
@@ -1473,6 +1474,7 @@ function ServicesSettingsCard({
       : [{ id: 'cat-default', name: '一般項目' }],
   );
   const [newCatName, setNewCatName] = useState('');
+  const [openCatId, setOpenCatId] = useState<string>(() => cats[0]?.id || '');
   const [rows, setRows] = useState<
     {
       id: string;
@@ -1511,6 +1513,7 @@ function ServicesSettingsCard({
     if (!trimmed) return;
     const id = 'cat-' + Date.now();
     setCats((prev) => [...prev, { id, name: trimmed }]);
+    setOpenCatId(id);
     setNewCatName('');
   }
 
@@ -1519,6 +1522,7 @@ function ServicesSettingsCard({
     const nextCats = cats.filter((c) => c.id !== catId);
     const fallback = nextCats[0].id;
     setCats(nextCats);
+    setOpenCatId((prev) => (prev === catId ? fallback : prev));
     setRows((prev) =>
       prev.map((r) =>
         r.category_id === catId ? { ...r, category_id: fallback } : r,
@@ -1546,61 +1550,28 @@ function ServicesSettingsCard({
     <section className="card settings-card services-settings-card">
       <h2>類別與項目設定</h2>
 
-      <div className="category-manager">
-        <span className="hours-label">設定類別</span>
-        <div className="category-chips">
-          {cats.map((c) => (
-            <div className="category-chip" key={c.id}>
-              <input
-                type="text"
-                maxLength={40}
-                value={c.name}
-                aria-label="類別名稱"
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setCats((prev) =>
-                    prev.map((item) =>
-                      item.id === c.id ? { ...item, name: val } : item,
-                    ),
-                  );
-                }}
-              />
-              {cats.length > 1 && (
-                <button
-                  type="button"
-                  aria-label="刪除類別"
-                  onClick={() => removeCategory(c.id)}
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-        <div className="category-add-row">
-          <input
-            type="text"
-            maxLength={40}
-            placeholder="新增類別名稱（例如：卸甲、護髮）"
-            value={newCatName}
-            onChange={(e) => setNewCatName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addCategory();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={addCategory}
-            disabled={!newCatName.trim()}
-          >
-            <Plus size={15} />
-            新增類別
-          </button>
-        </div>
+      <div className="category-add-row">
+        <input
+          type="text"
+          maxLength={40}
+          placeholder="輸入新類別名稱"
+          value={newCatName}
+          onChange={(e) => setNewCatName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={addCategory}
+          disabled={!newCatName.trim()}
+        >
+          <Plus size={15} />
+          新增
+        </button>
       </div>
 
       <form
@@ -1628,30 +1599,87 @@ function ServicesSettingsCard({
         <div className="category-sections">
           {cats.map((cat) => {
             const catItems = rows.filter((r) => r.category_id === cat.id);
+            const isOpen = openCatId === cat.id;
             return (
-              <div className="category-section" key={cat.id}>
-                <div className="category-section-head">
-                  <strong>{cat.name || '未命名類別'}</strong>
-                  <button
-                    type="button"
-                    className="text-btn"
-                    onClick={() =>
-                      setRows((prev) => [
-                        ...prev,
-                        {
-                          id: 'new-' + Date.now() + '-' + prev.length,
-                          category_id: cat.id,
-                          name: '',
-                          duration_minutes: 60,
-                          price: '',
-                        },
-                      ])
-                    }
-                  >
-                    <Plus size={14} /> 新增細項
-                  </button>
-                </div>
-                <div className="service-cards-list">
+              <div
+                className={`category-section ${isOpen ? 'is-open' : ''}`}
+                key={cat.id}
+              >
+                <button
+                  type="button"
+                  className="category-accordion-trigger"
+                  aria-expanded={isOpen}
+                  onClick={() =>
+                    setOpenCatId((prev) => (prev === cat.id ? '' : cat.id))
+                  }
+                >
+                  <span className="category-accordion-title">
+                    <strong>{cat.name || '未命名類別'}</strong>
+                    <em className="category-count-pill">
+                      {catItems.length} 項
+                    </em>
+                  </span>
+                  <ChevronDown
+                    size={16}
+                    className={`category-accordion-chevron ${isOpen ? 'rotated' : ''}`}
+                  />
+                </button>
+                {isOpen && (
+                  <div className="category-accordion-body">
+                    <div className="category-edit-bar">
+                      <label className="category-name-input-wrap">
+                        <Pencil size={14} aria-hidden="true" />
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={cat.name}
+                          placeholder="類別名稱"
+                          aria-label="編輯類別名稱"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCats((prev) =>
+                              prev.map((item) =>
+                                item.id === cat.id
+                                  ? { ...item, name: val }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
+                      </label>
+                      {cats.length > 1 && (
+                        <button
+                          type="button"
+                          className="category-delete-btn"
+                          onClick={() => removeCategory(cat.id)}
+                        >
+                          <X size={13} />
+                          刪除類別
+                        </button>
+                      )}
+                    </div>
+                    <div className="category-section-head">
+                      <span className="category-items-label">細項清單</span>
+                      <button
+                        type="button"
+                        className="text-btn"
+                        onClick={() =>
+                          setRows((prev) => [
+                            ...prev,
+                            {
+                              id: 'new-' + Date.now() + '-' + prev.length,
+                              category_id: cat.id,
+                              name: '',
+                              duration_minutes: 60,
+                              price: '',
+                            },
+                          ])
+                        }
+                      >
+                        <Plus size={14} /> 新增細項
+                      </button>
+                    </div>
+                    <div className="service-cards-list">
                   {catItems.map((item) => (
                     <div className="service-item-card" key={item.id}>
                       <div className="service-item-top">
@@ -1768,7 +1796,9 @@ function ServicesSettingsCard({
                   {!catItems.length && (
                     <p className="category-empty-hint">此類別尚未新增細項</p>
                   )}
-                </div>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
