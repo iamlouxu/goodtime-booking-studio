@@ -32,6 +32,7 @@ import {
   Palette,
   RotateCcw,
   Eye,
+  Pencil,
 } from 'lucide-react';
 import {
   buildLineOaMessageUrl,
@@ -40,6 +41,8 @@ import {
   initLiff,
   sendLiffBookingMessage,
 } from '@/lib/liff';
+import { LiquidClockLoader } from '@/components/liquid-clock-loader';
+import { SlidingPillGroup } from '@/components/sliding-pill-group';
 
 type Slot = {
   id: string;
@@ -479,13 +482,21 @@ function derivePalette(theme: ThemeColors) {
   };
 }
 
-function applyThemeToDocument(theme: ThemeColors) {
+function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
   if (typeof document === 'undefined') return;
   const vars = derivePalette(theme);
   const root = document.documentElement;
   Object.entries(vars).forEach(([k, v]) => {
     root.style.setProperty(k, v);
   });
+  if (cacheScope) {
+    try {
+      localStorage.setItem(
+        `goodtime_theme_vars_${cacheScope}`,
+        JSON.stringify(vars),
+      );
+    } catch {}
+  }
 }
 
 function parseShopTheme(raw?: string | null): ThemeColors {
@@ -802,6 +813,122 @@ function Calendar({
   );
 }
 
+function PosterFlipCard({
+  month,
+  onOpen,
+}: {
+  month: string;
+  onOpen: () => void;
+}) {
+  const [flipDir, setFlipDir] = useState<'left' | 'right' | 'top' | 'bottom'>(
+    'right',
+  );
+  const [flipped, setFlipped] = useState(false);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoveredRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    };
+  }, []);
+
+  function detectEdge(
+    e: React.PointerEvent<HTMLButtonElement>,
+  ): 'left' | 'right' | 'top' | 'bottom' {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const y = (e.clientY - rect.top) / Math.max(rect.height, 1);
+    const dLeft = x;
+    const dRight = 1 - x;
+    const dTop = y;
+    const dBottom = 1 - y;
+    const min = Math.min(dLeft, dRight, dTop, dBottom);
+    if (min === dLeft) return 'left';
+    if (min === dRight) return 'right';
+    if (min === dTop) return 'top';
+    return 'bottom';
+  }
+
+  function handlePointerEnter(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.pointerType !== 'mouse') return;
+    hoveredRef.current = true;
+    setFlipDir(detectEdge(e));
+    setFlipped(true);
+  }
+
+  function handlePointerLeave(e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.pointerType !== 'mouse') return;
+    hoveredRef.current = false;
+    setFlipped(false);
+  }
+
+  function handleClick() {
+    if (hoveredRef.current || flipped) {
+      onOpen();
+      return;
+    }
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    setFlipDir('right');
+    setFlipped(true);
+    tapTimerRef.current = setTimeout(() => {
+      onOpen();
+    }, 480);
+  }
+
+  const axis = flipDir === 'top' || flipDir === 'bottom' ? 'x' : 'y';
+
+  return (
+    <button
+      type="button"
+      className={`poster-promo poster-flip ${flipped ? 'is-flipped' : ''}`}
+      data-dir={flipDir}
+      data-axis={axis}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onClick={handleClick}
+      aria-label="一鍵製作 IG 時刻表，立即前往製圖"
+    >
+      <span className="poster-flip-inner">
+        <span className="poster-face poster-front">
+          <span className="poster-sweep" aria-hidden="true" />
+          <div className="promo-left">
+            <strong>
+              一鍵製作
+              <br />
+              IG 時刻表
+            </strong>
+            <p>自動帶入本月空檔 · 支援貼文與限動</p>
+          </div>
+          <div className="mini-poster" aria-hidden="true">
+            <b className="mini-poster-month">{month.slice(5)}</b>
+            <span className="mini-poster-date">
+              {month.slice(0, 4)} · {Number(month.slice(5))} 月
+            </span>
+            <div className="mini-poster-grid">
+              {Array.from({ length: 21 }, (_, idx) => (
+                <i
+                  key={idx}
+                  className={idx % 4 === 1 || idx % 5 === 2 ? 'has-slot' : ''}
+                />
+              ))}
+            </div>
+          </div>
+        </span>
+
+        <span className="poster-face poster-back">
+          <span className="poster-sweep" aria-hidden="true" />
+          <span className="poster-back-inner">
+            <strong>立即前往製圖</strong>
+            <span className="poster-back-divider" aria-hidden="true" />
+            <p>點擊套用主題配色一鍵匯出</p>
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function Welcome() {
   return (
     <div className="welcome">
@@ -979,13 +1106,15 @@ function BusinessHoursCard({
           </label>
         </div>
 
-        <button
-          type="submit"
-          className="btn primary"
-          disabled={busy || !openDays.length}
-        >
-          儲存營業時間 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={busy || !openDays.length}
+          >
+            儲存營業時間 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -1068,22 +1197,15 @@ function AutoOpenCard({
       >
         <div className="schedule-rule-block">
           <span className="hours-label">每月自動開放下個月預約</span>
-          <div className="auto-open-toggle">
-            <button
-              type="button"
-              className={enabled ? 'active' : ''}
-              onClick={() => setEnabled(true)}
-            >
-              開啟
-            </button>
-            <button
-              type="button"
-              className={!enabled ? 'active' : ''}
-              onClick={() => setEnabled(false)}
-            >
-              不開啟
-            </button>
-          </div>
+          <SlidingPillGroup
+            className="auto-open-toggle"
+            value={enabled ? 'on' : 'off'}
+            onChange={(next) => setEnabled(next === 'on')}
+            items={[
+              { key: 'on', content: '開啟' },
+              { key: 'off', content: '不開啟' },
+            ]}
+          />
 
           {enabled && (
             <div className="auto-open-picker-block">
@@ -1218,9 +1340,11 @@ function AutoOpenCard({
           </p>
         </div>
 
-        <button type="submit" className="btn primary" disabled={busy}>
-          儲存排程開放設定 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy}>
+            儲存排程開放設定 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -1279,38 +1403,44 @@ function ServiceAccordionList({
                 className={`service-accordion-arrow ${isOpen ? 'open' : ''}`}
               />
             </button>
-            {isOpen && (
-              <div className="service-accordion-items">
-                {group.items.map((svc) => {
-                  const active = svc.id === selectedId;
-                  return (
-                    <button
-                      type="button"
-                      key={svc.id}
-                      className={`service-pick-card ${active ? 'active' : ''}`}
-                      onClick={() => onSelect(svc.id)}
-                    >
-                      <div className="service-pick-info">
-                        <strong>{svc.name}</strong>
-                        <span className="service-pick-meta">
-                          <Clock3 size={13} />
-                          {formatDuration(svc.duration_minutes)}
-                          {svc.price !== null &&
-                            svc.price !== undefined && (
-                              <em>{formatPrice(svc.price)}</em>
-                            )}
-                        </span>
-                      </div>
-                      {active && (
-                        <span className="service-pick-check">
-                          <Check size={14} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+            <div
+              className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
+              aria-hidden={!isOpen}
+            >
+              <div className="accordion-collapse-inner">
+                <div className="service-accordion-items">
+                  {group.items.map((svc) => {
+                    const active = svc.id === selectedId;
+                    return (
+                      <button
+                        type="button"
+                        key={svc.id}
+                        tabIndex={isOpen ? 0 : -1}
+                        className={`service-pick-card ${active ? 'active' : ''}`}
+                        onClick={() => onSelect(svc.id)}
+                      >
+                        <div className="service-pick-info">
+                          <strong>{svc.name}</strong>
+                          <span className="service-pick-meta">
+                            <Clock3 size={13} />
+                            {formatDuration(svc.duration_minutes)}
+                            {svc.price !== null &&
+                              svc.price !== undefined && (
+                                <em>{formatPrice(svc.price)}</em>
+                              )}
+                          </span>
+                        </div>
+                        {active && (
+                          <span className="service-pick-check">
+                            <Check size={14} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            )}
+            </div>
           </div>
         );
       })}
@@ -1344,6 +1474,7 @@ function ServicesSettingsCard({
       : [{ id: 'cat-default', name: '一般項目' }],
   );
   const [newCatName, setNewCatName] = useState('');
+  const [openCatId, setOpenCatId] = useState<string>(() => cats[0]?.id || '');
   const [rows, setRows] = useState<
     {
       id: string;
@@ -1382,6 +1513,7 @@ function ServicesSettingsCard({
     if (!trimmed) return;
     const id = 'cat-' + Date.now();
     setCats((prev) => [...prev, { id, name: trimmed }]);
+    setOpenCatId(id);
     setNewCatName('');
   }
 
@@ -1390,6 +1522,7 @@ function ServicesSettingsCard({
     const nextCats = cats.filter((c) => c.id !== catId);
     const fallback = nextCats[0].id;
     setCats(nextCats);
+    setOpenCatId((prev) => (prev === catId ? fallback : prev));
     setRows((prev) =>
       prev.map((r) =>
         r.category_id === catId ? { ...r, category_id: fallback } : r,
@@ -1417,61 +1550,28 @@ function ServicesSettingsCard({
     <section className="card settings-card services-settings-card">
       <h2>類別與項目設定</h2>
 
-      <div className="category-manager">
-        <span className="hours-label">設定類別</span>
-        <div className="category-chips">
-          {cats.map((c) => (
-            <div className="category-chip" key={c.id}>
-              <input
-                type="text"
-                maxLength={40}
-                value={c.name}
-                aria-label="類別名稱"
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setCats((prev) =>
-                    prev.map((item) =>
-                      item.id === c.id ? { ...item, name: val } : item,
-                    ),
-                  );
-                }}
-              />
-              {cats.length > 1 && (
-                <button
-                  type="button"
-                  aria-label="刪除類別"
-                  onClick={() => removeCategory(c.id)}
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-        <div className="category-add-row">
-          <input
-            type="text"
-            maxLength={40}
-            placeholder="新增類別名稱（例如：卸甲、護髮）"
-            value={newCatName}
-            onChange={(e) => setNewCatName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addCategory();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={addCategory}
-            disabled={!newCatName.trim()}
-          >
-            <Plus size={15} />
-            新增類別
-          </button>
-        </div>
+      <div className="category-add-row">
+        <input
+          type="text"
+          maxLength={40}
+          placeholder="輸入新類別名稱"
+          value={newCatName}
+          onChange={(e) => setNewCatName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={addCategory}
+          disabled={!newCatName.trim()}
+        >
+          <Plus size={15} />
+          新增
+        </button>
       </div>
 
       <form
@@ -1499,30 +1599,91 @@ function ServicesSettingsCard({
         <div className="category-sections">
           {cats.map((cat) => {
             const catItems = rows.filter((r) => r.category_id === cat.id);
+            const isOpen = openCatId === cat.id;
             return (
-              <div className="category-section" key={cat.id}>
-                <div className="category-section-head">
-                  <strong>{cat.name || '未命名類別'}</strong>
-                  <button
-                    type="button"
-                    className="text-btn"
-                    onClick={() =>
-                      setRows((prev) => [
-                        ...prev,
-                        {
-                          id: 'new-' + Date.now() + '-' + prev.length,
-                          category_id: cat.id,
-                          name: '',
-                          duration_minutes: 60,
-                          price: '',
-                        },
-                      ])
-                    }
-                  >
-                    <Plus size={14} /> 新增細項
-                  </button>
-                </div>
-                <div className="service-cards-list">
+              <div
+                className={`category-section ${isOpen ? 'is-open' : ''}`}
+                key={cat.id}
+              >
+                <button
+                  type="button"
+                  className="category-accordion-trigger"
+                  aria-expanded={isOpen}
+                  onClick={() =>
+                    setOpenCatId((prev) => (prev === cat.id ? '' : cat.id))
+                  }
+                >
+                  <span className="category-accordion-title">
+                    <strong>{cat.name || '未命名類別'}</strong>
+                    <em className="category-count-pill">
+                      {catItems.length} 項
+                    </em>
+                  </span>
+                  <ChevronDown
+                    size={16}
+                    className={`category-accordion-chevron ${isOpen ? 'rotated' : ''}`}
+                  />
+                </button>
+                <div
+                  className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
+                  aria-hidden={!isOpen}
+                >
+                  <div className="accordion-collapse-inner">
+                    <div className="category-accordion-body">
+                    <div className="category-edit-bar">
+                      <label className="category-name-input-wrap">
+                        <Pencil size={14} aria-hidden="true" />
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={cat.name}
+                          placeholder="類別名稱"
+                          aria-label="編輯類別名稱"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCats((prev) =>
+                              prev.map((item) =>
+                                item.id === cat.id
+                                  ? { ...item, name: val }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
+                      </label>
+                      {cats.length > 1 && (
+                        <button
+                          type="button"
+                          className="category-delete-btn"
+                          onClick={() => removeCategory(cat.id)}
+                        >
+                          <X size={13} />
+                          刪除類別
+                        </button>
+                      )}
+                    </div>
+                    <div className="category-section-head">
+                      <span className="category-items-label">細項清單</span>
+                      <button
+                        type="button"
+                        className="text-btn"
+                        onClick={() =>
+                          setRows((prev) => [
+                            ...prev,
+                            {
+                              id: 'new-' + Date.now() + '-' + prev.length,
+                              category_id: cat.id,
+                              name: '',
+                              duration_minutes: 60,
+                              price: '',
+                            },
+                          ])
+                        }
+                      >
+                        <Plus size={14} /> 新增細項
+                      </button>
+                    </div>
+                    <div className="service-cards-list">
                   {catItems.map((item) => (
                     <div className="service-item-card" key={item.id}>
                       <div className="service-item-top">
@@ -1639,15 +1800,20 @@ function ServicesSettingsCard({
                   {!catItems.length && (
                     <p className="category-empty-hint">此類別尚未新增細項</p>
                   )}
+                    </div>
+                  </div>
+                  </div>
                 </div>
               </div>
             );
           })}
         </div>
 
-        <button type="submit" className="btn primary" disabled={busy}>
-          儲存類別與項目 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy}>
+            儲存類別與項目 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -1797,22 +1963,18 @@ function SlotRangeModal({
           {Number(date.slice(8))} 日
         </p>
 
-        <div className="range-mode-tabs">
-          <button
-            type="button"
-            className={scope === 'range' ? 'active' : ''}
-            onClick={() => setScope('range')}
-          >
-            選擇區間
-          </button>
-          <button
-            type="button"
-            className={scope === 'all' ? 'active' : ''}
-            onClick={() => setScope('all')}
-          >
-            {mode === 'close' ? '整天關閉' : '整天開啟'}
-          </button>
-        </div>
+        <SlidingPillGroup
+          className="range-mode-tabs"
+          value={scope}
+          onChange={setScope}
+          items={[
+            { key: 'range', content: '選擇區間' },
+            {
+              key: 'all',
+              content: mode === 'close' ? '整天關閉' : '整天開啟',
+            },
+          ]}
+        />
 
         {scope === 'range' && (
           <div className="range-pickers">
@@ -1987,21 +2149,30 @@ export default function Studio({
   const sheetRef = useRef<HTMLDivElement>(null);
   const timesSectionRef = useRef<HTMLDivElement>(null);
   const formSectionRef = useRef<HTMLFormElement>(null);
+  const skipInitialThemeApplyRef = useRef(true);
 
   useEffect(() => {
-    const cacheKey = `goodtime_theme_${shopId || 'owner'}`;
+    const scope = shopId || 'owner';
+    const cacheKey = `goodtime_theme_${scope}`;
     try {
       const cached = localStorage.getItem(cacheKey);
       if (cached) {
         const parsed = parseShopTheme(cached);
-        applyThemeToDocument(parsed);
+        setTheme(parsed);
+        applyThemeToDocument(parsed, scope);
+        return;
       }
     } catch {}
+    applyThemeToDocument(DEFAULT_THEME);
   }, [shopId]);
 
   useEffect(() => {
-    applyThemeToDocument(theme);
-  }, [theme]);
+    if (skipInitialThemeApplyRef.current) {
+      skipInitialThemeApplyRef.current = false;
+      return;
+    }
+    applyThemeToDocument(theme, shopId || 'owner');
+  }, [theme, shopId]);
 
   useEffect(() => {
     if (customer && liffId) {
@@ -2226,9 +2397,6 @@ export default function Studio({
         ),
       )
     : daySlotsForSelected;
-  const futureOpen = slots.filter(
-    (s) => s.status === 'open' && s.date + 'T' + s.time > now,
-  );
   const pending = slots.filter((s) => s.status === 'pending');
   const booked = slots.filter((s) => s.status === 'booked');
   const todayStr = dateNow();
@@ -2243,7 +2411,7 @@ export default function Studio({
       ? `下一位 ${nextTodaySlot.time}`
       : todayBooked.length > 0
         ? '今日排程已完成'
-        : '今日暫無預約';
+        : '';
   const monthShortTag = `${Number(month.slice(5))} 月`;
   const [ty, tm, td] = todayStr.split('-').map(Number);
   const todayWeekday = weekdays[new Date(ty, tm - 1, td).getDay()] || '';
@@ -2286,13 +2454,7 @@ export default function Studio({
     return (
       <div className="loading-page">
         <Brand />
-        {error ? (
-          notice
-        ) : (
-          <p>
-            <RefreshCw className="spin" size={20} /> 正在整理你的時光…
-          </p>
-        )}
+        {error ? notice : <LiquidClockLoader />}
       </div>
     );
   }
@@ -2816,7 +2978,7 @@ export default function Studio({
                 </button>
                 <button
                   type="button"
-                  className="stat-card stat-card-featured"
+                  className="stat-card"
                   onClick={() => {
                     const curMonth = todayStr.slice(0, 7);
                     if (month !== curMonth) {
@@ -2825,44 +2987,23 @@ export default function Studio({
                     setSelected(todayStr);
                   }}
                 >
-                  <span className="stat-bar light" aria-hidden="true" />
+                  <span className="stat-bar green" aria-hidden="true" />
                   <div className="stat-body">
                     <span className="stat-label">今日預約</span>
                     <strong className="stat-value">
                       {todayBooked.length}
                       <small>筆</small>
                     </strong>
-                    <span className="stat-sub">{todaySubLabel}</span>
+                    {todaySubLabel && (
+                      <span className="stat-sub">{todaySubLabel}</span>
+                    )}
                   </div>
-                  <span className="stat-meta light">{todayDateTag}</span>
+                  <span className="stat-meta">{todayDateTag}</span>
                 </button>
-                <button
-                  type="button"
-                  className="poster-promo"
-                  onClick={() => setTab('poster')}
-                >
-                  <div className="promo-left">
-                    <span>
-                      Available Studio Poster <Sparkles size={14} />
-                    </span>
-                    <strong>
-                      一鍵製作
-                      <br />
-                      IG 時刻表 <ArrowUpRight size={18} />
-                    </strong>
-                    <p>
-                      本月共有 <b>{futureOpen.length} 個空檔</b> 可匯出成貼文
-                    </p>
-                  </div>
-                  <div className="mini-poster">
-                    <Flower2 size={22} strokeWidth={1.3} />
-                    <b>{month.slice(5)}</b>
-                    <span>AVAILABILITY</span>
-                    <div>
-                      · · · · · · ·<br />· · · · · · ·
-                    </div>
-                  </div>
-                </button>
+                <PosterFlipCard
+                  month={month}
+                  onOpen={() => setTab('poster')}
+                />
               </div>
 
               <div className="calendar-layout">
@@ -2897,20 +3038,6 @@ export default function Studio({
                         回到今天
                       </button>
                     </div>
-                  </div>
-                  <div className="legend">
-                    <span>
-                      <i className="open" />
-                      可預約
-                    </span>
-                    <span>
-                      <i className="pending" />
-                      待確認
-                    </span>
-                    <span>
-                      <i className="booked" />
-                      已預約
-                    </span>
                   </div>
                   <Calendar
                     month={month}
@@ -3029,17 +3156,19 @@ export default function Studio({
                   </div>
                   <span className="stat-meta">{monthShortTag}</span>
                 </div>
-                <div className="stat-card stat-card-featured">
-                  <span className="stat-bar light" aria-hidden="true" />
+                <div className="stat-card">
+                  <span className="stat-bar green" aria-hidden="true" />
                   <div className="stat-body">
                     <span className="stat-label">今日預約</span>
                     <strong className="stat-value">
                       {todayBooked.length}
                       <small>筆</small>
                     </strong>
-                    <span className="stat-sub">{todaySubLabel}</span>
+                    {todaySubLabel && (
+                      <span className="stat-sub">{todaySubLabel}</span>
+                    )}
                   </div>
-                  <span className="stat-meta light">{todayDateTag}</span>
+                  <span className="stat-meta">{todayDateTag}</span>
                 </div>
               </div>
 
@@ -3049,18 +3178,17 @@ export default function Studio({
                     <h2>預約列表</h2>
                   </div>
                   <MonthSwitch month={month} setMonth={editMonth} />
-                  <div className="filters">
-                    {['pending', 'booked', 'all'].map((s) => (
-                      <button
-                        type="button"
-                        className={requestFilter === s ? 'active' : ''}
-                        key={s}
-                        onClick={() => setRequestFilter(s)}
-                      >
-                        {s === 'all' ? '全部預約' : statuses[s]}
-                      </button>
-                    ))}
-                  </div>
+                  <SlidingPillGroup
+                    className="filters"
+                    value={requestFilter}
+                    onChange={setRequestFilter}
+                    items={(['pending', 'booked', 'all'] as const).map(
+                      (s) => ({
+                        key: s,
+                        content: s === 'all' ? '全部預約' : statuses[s],
+                      }),
+                    )}
+                  />
                 </div>
                 {(() => {
                   const bookingRows = slots.filter(
@@ -3174,39 +3302,43 @@ export default function Studio({
                   {typeof window !== 'undefined' ? location.origin : ''}/book/
                   {shop.id}
                 </div>
-                <button type="button" className="btn primary" onClick={copyLink}>
-                  <Copy size={16} />
-                  複製連結
-                </button>
-                <a
-                  className="btn pink-btn"
-                  href={'/book/' + shop.id}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  開啟預約頁 <ExternalLink size={16} />
-                </a>
+                <div className="settings-actions settings-actions-pair">
+                  <button type="button" className="btn primary" onClick={copyLink}>
+                    <Copy size={16} />
+                    複製連結
+                  </button>
+                  <a
+                    className="btn pink-btn"
+                    href={'/book/' + shop.id}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    開啟預約頁 <ExternalLink size={16} />
+                  </a>
+                </div>
                 <div className="panel-note">
                   <LockKeyhole size={18} />
                   <p>
                     只有目前登入的老闆帳號可管理此工作室。客人只能看到時段狀態。
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={async () => {
-                    await fetch('/api/auth', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ action: 'logout' }),
-                    });
-                    location.href = '/';
-                  }}
-                >
-                  <LogOut size={16} />
-                  登出帳號
-                </button>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={async () => {
+                      await fetch('/api/auth', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'logout' }),
+                      });
+                      location.href = '/';
+                    }}
+                  >
+                    <LogOut size={16} />
+                    登出帳號
+                  </button>
+                </div>
               </section>
 
               <BusinessHoursCard
@@ -3425,9 +3557,11 @@ function StudioProfileCard({
             required
           />
         </label>
-        <button type="submit" className="btn primary" disabled={busy || compressing}>
-          儲存變更 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy || compressing}>
+            儲存變更 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -3684,7 +3818,7 @@ function ThemeStudioCard({
             </div>
           </div>
 
-          <div className="theme-actions">
+          <div className="theme-actions settings-actions settings-actions-pair">
             <button
               type="button"
               className="btn primary"
@@ -3700,7 +3834,7 @@ function ThemeStudioCard({
               onClick={() => applyWholeTheme(DEFAULT_THEME)}
             >
               <RotateCcw size={15} />
-              重置為預設（松綠霧粉）
+              重置為預設
             </button>
           </div>
         </div>
@@ -4321,12 +4455,12 @@ function Poster({
     ctx.textAlign = 'center';
     const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
     if (hasTopEyebrow) {
-      ctx.font = `600 ${layout.eyebrowFont}px sans-serif`;
+      ctx.font = `600 ${layout.eyebrowFont}px "Noto Serif TC", serif`;
       ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
 
     if (showStudioTitle && studioTitle.trim().length > 0) {
-      ctx.font = `600 ${layout.titleFont}px serif`;
+      ctx.font = `600 ${layout.titleFont}px "Noto Serif TC", serif`;
       let title = studioTitle.trim();
       while (ctx.measureText(title).width > 860 && title.length > 1) {
         title = title.slice(0, -2) + '…';
@@ -4338,12 +4472,12 @@ function Poster({
       );
     }
 
-    ctx.font = `italic ${layout.monthFont}px Georgia, serif`;
+    ctx.font = `italic ${layout.monthFont}px "Noto Serif TC", serif`;
     ctx.fillStyle = accent;
     ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = `500 ${layout.dateFont}px sans-serif`;
+    ctx.font = `500 ${layout.dateFont}px "Noto Serif TC", serif`;
     ctx.fillText(
       `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
@@ -4357,7 +4491,7 @@ function Poster({
     const w = 912 / 7;
     const h = layout.gridH / rows;
 
-    ctx.font = `600 ${layout.weekdayFont}px sans-serif`;
+    ctx.font = `600 ${layout.weekdayFont}px "Noto Serif TC", serif`;
     weekdays.forEach((v, i) =>
       ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
     );
@@ -4376,7 +4510,7 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = `600 ${h < 115 ? 19 : 22}px Georgia,serif`;
+      ctx.font = `600 ${h < 115 ? 19 : 22}px "Noto Serif TC", serif`;
       ctx.fillText(
         String(Number(date.slice(8))),
         cx + 12,
@@ -4404,7 +4538,7 @@ function Poster({
           h > 155 ? 26 : 22,
           (h - slotStartOffset + 6) / Math.max(ranges.length, 1),
         );
-        ctx.font = `600 ${font}px sans-serif`;
+        ctx.font = `600 ${font}px "Noto Serif TC", serif`;
         ctx.textAlign = 'center';
         ranges.forEach((rangeStr, j) =>
           ctx.fillText(
@@ -4415,7 +4549,7 @@ function Poster({
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = `${h < 115 ? 15 : 17}px sans-serif`;
+        ctx.font = `${h < 115 ? 15 : 17}px "Noto Serif TC", serif`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -4427,11 +4561,11 @@ function Poster({
     const hasFooterHeadline =
       showFooterHeadline && footerHeadline.trim().length > 0;
     if (hasFooterHeadline) {
-      ctx.font = `600 ${layout.footerHeadlineFont}px serif`;
+      ctx.font = `600 ${layout.footerHeadlineFont}px "Noto Serif TC", serif`;
       ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
     }
     if (showFooterSubtext && footerSubtext.trim().length > 0) {
-      ctx.font = `${layout.footerSubtextFont}px sans-serif`;
+      ctx.font = `${layout.footerSubtextFont}px "Noto Serif TC", serif`;
       ctx.fillText(
         footerSubtext.trim(),
         540,
@@ -4445,7 +4579,7 @@ function Poster({
     ctx.textAlign = 'right';
     ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;
-    ctx.font = '500 14px sans-serif';
+    ctx.font = '500 14px "Noto Serif TC", serif';
     ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
     ctx.restore();
   }, [
@@ -4571,22 +4705,25 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
           <label>選擇圖片尺寸</label>
-          <div className="poster-format-options">
-            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
-              const item = POSTER_FORMATS[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={format === key ? 'active' : ''}
-                  onClick={() => setFormat(key)}
-                >
-                  <b>{item.ratio}</b>
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <SlidingPillGroup
+            className="poster-format-options"
+            value={format}
+            onChange={setFormat}
+            items={(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map(
+              (key) => {
+                const item = POSTER_FORMATS[key];
+                return {
+                  key,
+                  content: (
+                    <>
+                      <b>{item.ratio}</b>
+                      <span>{item.label}</span>
+                    </>
+                  ),
+                };
+              },
+            )}
+          />
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
@@ -4656,24 +4793,31 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
           <label>配色與背景明暗</label>
-          <div className="tone-options">
-            <button
-              type="button"
-              onClick={() => setTone('cream')}
-              className={tone === 'cream' ? 'active' : ''}
-            >
-              <i />
-              淺底奶油
-            </button>
-            <button
-              type="button"
-              onClick={() => setTone('cocoa')}
-              className={tone === 'cocoa' ? 'active' : ''}
-            >
-              <i />
-              深底主題
-            </button>
-          </div>
+          <SlidingPillGroup
+            className="tone-options"
+            value={tone}
+            onChange={setTone}
+            items={[
+              {
+                key: 'cream',
+                content: (
+                  <>
+                    <i />
+                    淺底奶油
+                  </>
+                ),
+              },
+              {
+                key: 'cocoa',
+                content: (
+                  <>
+                    <i />
+                    深底主題
+                  </>
+                ),
+              },
+            ]}
+          />
           <label className="range-label">
             文字底色遮罩 <span>{opacity}%</span>
             <input

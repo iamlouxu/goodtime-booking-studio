@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Studio from '../studio';
 import { initLiff } from '@/lib/liff';
+import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 
 function extractShopIdFromString(raw?: string | null): string | null {
   if (!raw) return null;
@@ -87,23 +88,22 @@ export default function LiffEntry({
   }
 
   return (
-    <main
-      style={{
-        minHeight: '100dvh',
-        display: 'grid',
-        placeItems: 'center',
-        padding: '24px',
-        textAlign: 'center',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
-      <div>
-        <p style={{ fontSize: '15px', opacity: 0.78 }}>
-          {missingShop
-            ? '請透過店家提供的專屬預約連結開啟此頁面。'
-            : '正在前往預約頁面…'}
-        </p>
+    <main className="loading-page">
+      <div className="brand" aria-label="GOODTIME BOOKING STUDIO">
+        <span className="brand-mark">
+          <span />
+        </span>
+        <span>
+          GOODTIME<small>BOOKING STUDIO</small>
+        </span>
       </div>
+      {missingShop ? (
+        <p style={{ fontSize: '15px', opacity: 0.78 }}>
+          請透過店家提供的專屬預約連結開啟此頁面。
+        </p>
+      ) : (
+        <LiquidClockLoader />
+      )}
     </main>
   );
 }

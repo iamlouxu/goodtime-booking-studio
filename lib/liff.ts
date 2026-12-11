@@ -114,11 +114,12 @@ export function formatBookingLineMessage(params: {
   const dateLabel = formatBookingDateLabel(params.date);
   const serviceLabel = params.serviceName?.trim() || '一般預約';
   return [
-    '【預約申請】',
-    `預約：${params.shopName} ${dateLabel} ${params.time}`,
+    `【${params.shopName}｜預約申請】`,
+    `預約日期：${dateLabel}`,
+    `預約時間：${params.time}`,
+    `施作項目：${serviceLabel}`,
     `姓名：${params.customerName}`,
     `電話：${params.phone}`,
-    `施作項目：${serviceLabel}`,
   ].join('\n');
 }
 
