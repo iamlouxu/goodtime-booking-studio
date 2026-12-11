@@ -1104,13 +1104,15 @@ function BusinessHoursCard({
           </label>
         </div>
 
-        <button
-          type="submit"
-          className="btn primary"
-          disabled={busy || !openDays.length}
-        >
-          儲存營業時間 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={busy || !openDays.length}
+          >
+            儲存營業時間 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -1343,9 +1345,11 @@ function AutoOpenCard({
           </p>
         </div>
 
-        <button type="submit" className="btn primary" disabled={busy}>
-          儲存排程開放設定 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy}>
+            儲存排程開放設定 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -1770,9 +1774,11 @@ function ServicesSettingsCard({
           })}
         </div>
 
-        <button type="submit" className="btn primary" disabled={busy}>
-          儲存類別與項目 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy}>
+            儲存類別與項目 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -3266,39 +3272,43 @@ export default function Studio({
                   {typeof window !== 'undefined' ? location.origin : ''}/book/
                   {shop.id}
                 </div>
-                <button type="button" className="btn primary" onClick={copyLink}>
-                  <Copy size={16} />
-                  複製連結
-                </button>
-                <a
-                  className="btn pink-btn"
-                  href={'/book/' + shop.id}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  開啟預約頁 <ExternalLink size={16} />
-                </a>
+                <div className="settings-actions settings-actions-pair">
+                  <button type="button" className="btn primary" onClick={copyLink}>
+                    <Copy size={16} />
+                    複製連結
+                  </button>
+                  <a
+                    className="btn pink-btn"
+                    href={'/book/' + shop.id}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    開啟預約頁 <ExternalLink size={16} />
+                  </a>
+                </div>
                 <div className="panel-note">
                   <LockKeyhole size={18} />
                   <p>
                     只有目前登入的老闆帳號可管理此工作室。客人只能看到時段狀態。
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={async () => {
-                    await fetch('/api/auth', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ action: 'logout' }),
-                    });
-                    location.href = '/';
-                  }}
-                >
-                  <LogOut size={16} />
-                  登出帳號
-                </button>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={async () => {
+                      await fetch('/api/auth', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'logout' }),
+                      });
+                      location.href = '/';
+                    }}
+                  >
+                    <LogOut size={16} />
+                    登出帳號
+                  </button>
+                </div>
               </section>
 
               <BusinessHoursCard
@@ -3517,9 +3527,11 @@ function StudioProfileCard({
             required
           />
         </label>
-        <button type="submit" className="btn primary" disabled={busy || compressing}>
-          儲存變更 <Check size={16} />
-        </button>
+        <div className="settings-actions">
+          <button type="submit" className="btn primary" disabled={busy || compressing}>
+            儲存變更 <Check size={16} />
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -3776,7 +3788,7 @@ function ThemeStudioCard({
             </div>
           </div>
 
-          <div className="theme-actions">
+          <div className="theme-actions settings-actions settings-actions-pair">
             <button
               type="button"
               className="btn primary"
@@ -3792,7 +3804,7 @@ function ThemeStudioCard({
               onClick={() => applyWholeTheme(DEFAULT_THEME)}
             >
               <RotateCcw size={15} />
-              重置為預設（松綠霧粉）
+              重置為預設
             </button>
           </div>
         </div>
