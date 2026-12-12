@@ -210,7 +210,7 @@ function mergeClosedRanges(times: string[], interval: number): string[] {
   let start = mins[0];
   let prev = mins[0];
   for (let i = 1; i < mins.length; i++) {
-    if (mins[i] - prev === safeInterval) {
+    if (mins[i] - prev <= safeInterval) {
       prev = mins[i];
     } else {
       ranges.push(`${fmt(start)}~${fmt(prev + safeInterval)}`);

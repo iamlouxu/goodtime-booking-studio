@@ -187,7 +187,12 @@ async function applyMonthHoursForShop(
 
   const dayStats = new Map<string, { hasOpen: boolean; hasClosed: boolean }>();
   const closedRangesByDate = new Map<string, Array<[number, number]>>();
-  const existingOpen: Array<{ id: string; date: string; time: string }> = [];
+  const existingMutable: Array<{
+    id: string;
+    date: string;
+    time: string;
+    status: string;
+  }> = [];
 
   for (const row of existingAll.results) {
     const stat = dayStats.get(row.date) || {
@@ -196,13 +201,19 @@ async function applyMonthHoursForShop(
     };
     if (row.status === "open") {
       stat.hasOpen = true;
-      existingOpen.push({ id: row.id, date: row.date, time: row.time });
+      existingMutable.push(row);
     } else if (row.status === "closed") {
       stat.hasClosed = true;
+      existingMutable.push(row);
       const cStart = timeToMinutes(row.time);
-      const list = closedRangesByDate.get(row.date) || [];
-      list.push([cStart, cStart + prevInterval]);
-      closedRangesByDate.set(row.date, list);
+      const alignedToPrev = (cStart - startMins) % prevInterval === 0;
+      const alignedToNew = (cStart - startMins) % interval === 0;
+      if (alignedToPrev || alignedToNew) {
+        const span = alignedToNew && prevInterval === interval ? interval : prevInterval;
+        const list = closedRangesByDate.get(row.date) || [];
+        list.push([cStart, cStart + span]);
+        closedRangesByDate.set(row.date, list);
+      }
     }
     dayStats.set(row.date, stat);
   }
@@ -220,6 +231,26 @@ async function applyMonthHoursForShop(
   }
 
   const stmts = [];
+
+  // Remove stale open/closed slots that are now off-day, outside hours, or off-grid
+  // (never touches booked, pending, or blocked slots)
+  for (const row of existingMutable) {
+    const [ry, rm, rd] = row.date.split("-").map(Number);
+    const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
+    const tMins = timeToMinutes(row.time);
+    const outsideHours = tMins < startMins || tMins >= endMins;
+    const offGrid = (tMins - startMins) % interval !== 0;
+    if (!openDays.includes(dayOfWeek) || outsideHours || offGrid) {
+      stmts.push(
+        db()
+          .prepare(
+            "DELETE FROM slots WHERE id = ? AND shop_id = ? AND status IN ('open', 'closed')",
+          )
+          .bind(row.id, shop.id),
+      );
+    }
+  }
+
   for (let day = 1; day <= daysInMonth; day++) {
     const dt = new Date(year, mon - 1, day);
     if (!openDays.includes(dt.getDay())) continue;
@@ -241,23 +272,6 @@ async function applyMonthHoursForShop(
             "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?)",
           )
           .bind(crypto.randomUUID(), shop.id, dateStr, t, nowTs),
-      );
-    }
-  }
-
-  for (const row of existingOpen) {
-    const [ry, rm, rd] = row.date.split("-").map(Number);
-    const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
-    const tMins = timeToMinutes(row.time);
-    const outsideHours = tMins < startMins || tMins >= endMins;
-    const offGrid = (tMins - startMins) % interval !== 0;
-    if (!openDays.includes(dayOfWeek) || outsideHours || offGrid) {
-      stmts.push(
-        db()
-          .prepare(
-            "UPDATE slots SET status = 'closed', updated = ? WHERE id = ? AND shop_id = ? AND status = 'open'",
-          )
-          .bind(nowTs, row.id, shop.id),
       );
     }
   }
