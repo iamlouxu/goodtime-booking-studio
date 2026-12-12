@@ -70,6 +70,7 @@ export const slots = sqliteTable(
     bookingId: text("booking_id"),
     serviceId: text("service_id"),
     blockedBySlotId: text("blocked_by_slot_id"),
+    manual: integer("manual").default(0),
     updated: integer("updated").notNull(),
   },
   (t) => [uniqueIndex("shop_time_unique").on(t.shopId, t.date, t.time)],

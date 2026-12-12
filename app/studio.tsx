@@ -210,7 +210,7 @@ function mergeClosedRanges(times: string[], interval: number): string[] {
   let start = mins[0];
   let prev = mins[0];
   for (let i = 1; i < mins.length; i++) {
-    if (mins[i] - prev === safeInterval) {
+    if (mins[i] - prev <= safeInterval) {
       prev = mins[i];
     } else {
       ranges.push(`${fmt(start)}~${fmt(prev + safeInterval)}`);
@@ -1471,7 +1471,15 @@ function ServicesSettingsCard({
   const [cats, setCats] = useState<{ id: string; name: string }[]>(() =>
     categories.length
       ? categories.map((c) => ({ id: c.id, name: c.name }))
-      : [{ id: 'cat-default', name: '一般項目' }],
+      : [
+          {
+            id:
+              typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                ? crypto.randomUUID()
+                : `cat-${Date.now()}`,
+            name: '一般項目',
+          },
+        ],
   );
   const [newCatName, setNewCatName] = useState('');
   const [openCatId, setOpenCatId] = useState<string>(() => cats[0]?.id || '');
@@ -1484,7 +1492,7 @@ function ServicesSettingsCard({
       price: string;
     }[]
   >(() => {
-    const fallbackCatId = categories[0]?.id || 'cat-default';
+    const fallbackCatId = cats[0]?.id || 'cat-default';
     return services.length
       ? services.map((s) => ({
           id: s.id,
@@ -1499,7 +1507,10 @@ function ServicesSettingsCard({
         }))
       : [
           {
-            id: 'new-1',
+            id:
+              typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                ? crypto.randomUUID()
+                : `svc-${Date.now()}`,
             category_id: fallbackCatId,
             name: '',
             duration_minutes: 60,
@@ -1911,6 +1922,7 @@ function SlotRangeModal({
   mode,
   date,
   slotInterval,
+  openTime,
   busy,
   onSubmit,
   onClose,
@@ -1918,6 +1930,7 @@ function SlotRangeModal({
   mode: 'close' | 'open';
   date: string;
   slotInterval: number;
+  openTime: string;
   busy: boolean;
   onSubmit: (payload: {
     allDay: boolean;
@@ -1926,16 +1939,24 @@ function SlotRangeModal({
   }) => Promise<void>;
   onClose: () => void;
 }) {
+  const safeInterval = slotInterval > 0 ? slotInterval : 15;
+  const openOffset = timeToMinutes(openTime || '09:00') % safeInterval;
+  const minuteOptions =
+    safeInterval === 60
+      ? [openOffset]
+      : safeInterval === 30
+        ? [openOffset, (openOffset + 30) % 60].sort((a, b) => a - b)
+        : [0, 15, 30, 45];
+  const defaultMin = minuteOptions[0] ?? 0;
+
   const [scope, setScope] = useState<'range' | 'all'>('range');
   const [startPeriod, setStartPeriod] = useState<'AM' | 'PM'>('PM');
   const [startHour, setStartHour] = useState(1);
-  const [startMin, setStartMin] = useState(0);
+  const [startMin, setStartMin] = useState(defaultMin);
   const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('PM');
   const [endHour, setEndHour] = useState(3);
-  const [endMin, setEndMin] = useState(0);
+  const [endMin, setEndMin] = useState(defaultMin);
 
-  const minuteOptions =
-    slotInterval === 60 ? [0] : slotInterval === 30 ? [0, 30] : [0, 15, 30, 45];
   const hourOptions = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
   return (
@@ -3011,22 +3032,20 @@ export default function Studio({
                   <div className="calendar-toolbar">
                     <MonthSwitch month={month} setMonth={editMonth} />
                     <div className="toolbar-end">
-                      {!shop.auto_open_enabled && (
-                        <button
-                          type="button"
-                          className="btn ghost apply-hours-btn"
-                          disabled={busy}
-                          onClick={() =>
-                            void act(
-                              { action: 'apply_month_hours', month },
-                              `已開放 ${Number(month.slice(5))} 月時段`,
-                            )
-                          }
-                        >
-                          <Sparkles size={14} />
-                          套用營業時間開放本月
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="btn ghost apply-hours-btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(
+                            { action: 'apply_month_hours', month },
+                            `已開放 ${Number(month.slice(5))} 月時段`,
+                          )
+                        }
+                      >
+                        <Sparkles size={14} />
+                        套用營業時間開放本月
+                      </button>
                       <button
                         type="button"
                         className="text-btn"
@@ -3393,6 +3412,7 @@ export default function Studio({
           mode={rangeModalMode}
           date={selected}
           slotInterval={slotInterval}
+          openTime={shop.open_time || '09:00'}
           busy={busy}
           onClose={() => setRangeModalMode(null)}
           onSubmit={async ({ allDay, startTime, endTime }) => {
@@ -4328,8 +4348,17 @@ function Poster({
   const [showFooterSubtext, setShowFooterSubtext] = useState(true);
 
   const now = twNow();
+  const minAdvanceDays =
+    typeof shop.min_advance_days === 'number' && shop.min_advance_days > 0
+      ? shop.min_advance_days
+      : 0;
+  const minBookableDate =
+    minAdvanceDays > 0 ? addDaysToDateStr(dateNow(), minAdvanceDays) : undefined;
   const available = slots.filter(
-    (s) => s.status === 'open' && s.date + 'T' + s.time > now,
+    (s) =>
+      s.status === 'open' &&
+      s.date + 'T' + s.time > now &&
+      (!minBookableDate || s.date >= minBookableDate),
   );
 
   const activeFormat = POSTER_FORMATS[format];
@@ -4344,8 +4373,15 @@ function Poster({
     const H = activeFormat.height;
 
     const currentNow = twNow();
+    const currentMinDate =
+      minAdvanceDays > 0
+        ? addDaysToDateStr(dateNow(), minAdvanceDays)
+        : undefined;
     const openSlots = slots.filter(
-      (s) => s.status === 'open' && s.date + 'T' + s.time > currentNow,
+      (s) =>
+        s.status === 'open' &&
+        s.date + 'T' + s.time > currentNow &&
+        (!currentMinDate || s.date >= currentMinDate),
     );
     const derived = derivePalette(theme);
     const dark = tone === 'cocoa';
@@ -4594,6 +4630,7 @@ function Poster({
     slots,
     shop.name,
     shop.slot_interval,
+    minAdvanceDays,
     theme,
     topEyebrow,
     showTopEyebrow,
