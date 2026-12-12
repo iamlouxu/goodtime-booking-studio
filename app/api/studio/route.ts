@@ -47,6 +47,7 @@ async function ensureSchema() {
     "ALTER TABLE services ADD COLUMN category_id text",
     "ALTER TABLE services ADD COLUMN price integer",
     "ALTER TABLE shops ADD COLUMN min_advance_days integer DEFAULT 0",
+    "ALTER TABLE slots ADD COLUMN manual integer DEFAULT 0",
   ];
   for (const sql of statements) {
     try {
@@ -155,7 +156,11 @@ type ShopHoursConfig = {
 async function applyMonthHoursForShop(
   shop: ShopHoursConfig,
   month: string,
-  previousInterval?: number | null,
+  previousConfig?: {
+    open_time?: string | null;
+    close_time?: string | null;
+    slot_interval?: number | null;
+  },
 ): Promise<number> {
   const openDays = parseOpenDays(shop.open_days);
   const openTime = shop.open_time || DEFAULT_OPEN_TIME;
@@ -165,9 +170,18 @@ async function applyMonthHoursForShop(
       ? shop.slot_interval
       : DEFAULT_SLOT_INTERVAL;
   const prevInterval =
-    previousInterval && [15, 30, 60].includes(previousInterval)
-      ? previousInterval
+    previousConfig?.slot_interval &&
+    [15, 30, 60].includes(previousConfig.slot_interval)
+      ? previousConfig.slot_interval
       : interval;
+  const prevOpenTime = previousConfig?.open_time || openTime;
+  const prevCloseTime = previousConfig?.close_time || closeTime;
+  const prevStartMins = timeToMinutes(prevOpenTime);
+  const prevEndMins = timeToMinutes(prevCloseTime);
+  const prevExpectedCount =
+    prevEndMins > prevStartMins
+      ? Math.ceil((prevEndMins - prevStartMins) / prevInterval)
+      : 0;
 
   const startMins = timeToMinutes(openTime);
   const endMins = timeToMinutes(closeTime);
@@ -180,49 +194,67 @@ async function applyMonthHoursForShop(
 
   const existingAll = await db()
     .prepare(
-      "SELECT id, date, time, status FROM slots WHERE shop_id = ? AND date LIKE ?",
+      "SELECT id, date, time, status, manual FROM slots WHERE shop_id = ? AND date LIKE ?",
     )
     .bind(shop.id, month + "-%")
-    .all<{ id: string; date: string; time: string; status: string }>();
+    .all<{
+      id: string;
+      date: string;
+      time: string;
+      status: string;
+      manual?: number | null;
+    }>();
 
-  const dayStats = new Map<string, { hasOpen: boolean; hasClosed: boolean }>();
+  const dayStats = new Map<
+    string,
+    {
+      hasOpen: boolean;
+      hasClosed: boolean;
+      closedCount: number;
+      occupiedCount: number;
+    }
+  >();
   const closedRangesByDate = new Map<string, Array<[number, number]>>();
   const existingMutable: Array<{
     id: string;
     date: string;
     time: string;
     status: string;
+    manual?: number | null;
   }> = [];
 
   for (const row of existingAll.results) {
     const stat = dayStats.get(row.date) || {
       hasOpen: false,
       hasClosed: false,
+      closedCount: 0,
+      occupiedCount: 0,
     };
     if (row.status === "open") {
       stat.hasOpen = true;
       existingMutable.push(row);
     } else if (row.status === "closed") {
       stat.hasClosed = true;
+      stat.closedCount += 1;
       existingMutable.push(row);
       const cStart = timeToMinutes(row.time);
-      const alignedToPrev = (cStart - startMins) % prevInterval === 0;
-      const alignedToNew = (cStart - startMins) % interval === 0;
+      const alignedToPrev =
+        (((cStart - prevStartMins) % prevInterval) + prevInterval) %
+          prevInterval ===
+        0;
+      const alignedToNew =
+        (((cStart - startMins) % interval) + interval) % interval === 0;
       if (alignedToPrev || alignedToNew) {
-        const span = alignedToNew && prevInterval === interval ? interval : prevInterval;
+        const span =
+          alignedToNew && prevInterval === interval ? interval : prevInterval;
         const list = closedRangesByDate.get(row.date) || [];
         list.push([cStart, cStart + span]);
         closedRangesByDate.set(row.date, list);
       }
+    } else {
+      stat.occupiedCount += 1;
     }
     dayStats.set(row.date, stat);
-  }
-
-  const fullClosedDays = new Set<string>();
-  for (const [dateStr, stat] of dayStats.entries()) {
-    if (stat.hasClosed && !stat.hasOpen) {
-      fullClosedDays.add(dateStr);
-    }
   }
 
   const times: string[] = [];
@@ -230,17 +262,38 @@ async function applyMonthHoursForShop(
     times.push(minutesToTime(m));
   }
 
+  const minFullClosedCount = Math.min(
+    times.length,
+    prevExpectedCount || times.length,
+  );
+  const fullClosedDays = new Set<string>();
+  for (const [dateStr, stat] of dayStats.entries()) {
+    if (
+      stat.hasClosed &&
+      !stat.hasOpen &&
+      stat.closedCount + stat.occupiedCount >= minFullClosedCount
+    ) {
+      fullClosedDays.add(dateStr);
+    }
+  }
+
   const stmts = [];
 
-  // Remove stale open/closed slots that are now off-day, outside hours, or off-grid
-  // (never touches booked, pending, or blocked slots)
+  // Remove stale open/closed slots that are now off-day, outside hours, or off-grid.
+  // Preserves manual open slots (overtime / special off-day openings) as long as they align with the interval,
+  // and never touches booked, pending, or blocked slots.
   for (const row of existingMutable) {
     const [ry, rm, rd] = row.date.split("-").map(Number);
     const dayOfWeek = new Date(ry, rm - 1, rd).getDay();
     const tMins = timeToMinutes(row.time);
     const outsideHours = tMins < startMins || tMins >= endMins;
-    const offGrid = (tMins - startMins) % interval !== 0;
-    if (!openDays.includes(dayOfWeek) || outsideHours || offGrid) {
+    const offGrid =
+      (((tMins - startMins) % interval) + interval) % interval !== 0;
+    const isManualOpen = row.manual === 1 && row.status === "open";
+    if (
+      offGrid ||
+      (!isManualOpen && (!openDays.includes(dayOfWeek) || outsideHours))
+    ) {
       stmts.push(
         db()
           .prepare(
@@ -269,7 +322,7 @@ async function applyMonthHoursForShop(
       stmts.push(
         db()
           .prepare(
-            "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?)",
+            "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'open', 0, ?)",
           )
           .bind(crypto.randomUUID(), shop.id, dateStr, t, nowTs),
       );
@@ -661,7 +714,11 @@ export async function POST(req: Request) {
         return fail("時段間隔僅支援 15、30 或 60 分鐘");
       }
 
-      const previousInterval = shop.slot_interval;
+      const previousConfig = {
+        open_time: shop.open_time,
+        close_time: shop.close_time,
+        slot_interval: shop.slot_interval,
+      };
       const openDaysJson = JSON.stringify(openDays);
 
       await db()
@@ -689,7 +746,7 @@ export async function POST(req: Request) {
 
       for (const row of openedMonths.results) {
         if (/^\d{4}-(0[1-9]|1[0-2])$/.test(row.m)) {
-          await applyMonthHoursForShop(updatedShop, row.m, previousInterval);
+          await applyMonthHoursForShop(updatedShop, row.m, previousConfig);
         }
       }
 
@@ -982,34 +1039,82 @@ export async function POST(req: Request) {
     if (b.action === "close_range") {
       const date = String(b.date || "");
       if (!validDate(date)) return fail("日期不正確");
+      const nowStr = nowLocal();
+      const todayStr = nowStr.slice(0, 10);
+      if (date < todayStr) {
+        return fail("無法關閉已過去的日期");
+      }
+
       const allDay = !!b.allDay;
       const nowTs = Date.now();
+      const openTime = shop.open_time || DEFAULT_OPEN_TIME;
+      const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+
+      const stmts = [];
 
       if (allDay) {
-        await db()
-          .prepare(
-            "UPDATE slots SET status = 'closed', updated = ? WHERE shop_id = ? AND date = ? AND status = 'open'",
-          )
-          .bind(nowTs, shop.id, date)
-          .run();
-        return Response.json({ ok: true });
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'closed', manual = 0, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open'",
+            )
+            .bind(nowTs, shop.id, date),
+        );
+        const baseStartMins = timeToMinutes(openTime);
+        const baseEndMins = timeToMinutes(closeTime);
+        for (let m = baseStartMins; m < baseEndMins; m += interval) {
+          const t = minutesToTime(m);
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'closed', 0, ?)",
+              )
+              .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+          );
+        }
+      } else {
+        const startTime = String(b.startTime || "");
+        const endTime = String(b.endTime || "");
+        if (!validTime(startTime) || !validTime(endTime)) {
+          return fail("時間格式不正確");
+        }
+        const startMins = timeToMinutes(startTime);
+        const endMins = timeToMinutes(endTime);
+        if (startMins >= endMins) {
+          return fail("結束時間必須晚於開始時間");
+        }
+        if (`${date}T${endTime}` <= nowStr) {
+          return fail("無法關閉已過去的時段");
+        }
+
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'closed', manual = 0, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND time >= ? AND time < ?",
+            )
+            .bind(nowTs, shop.id, date, startTime, endTime),
+        );
+        for (let m = startMins; m < endMins; m += interval) {
+          const t = minutesToTime(m);
+          if (`${date}T${t}` <= nowStr) continue;
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT OR IGNORE INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'closed', 0, ?)",
+              )
+              .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+          );
+        }
       }
 
-      const startTime = String(b.startTime || "");
-      const endTime = String(b.endTime || "");
-      if (!validTime(startTime) || !validTime(endTime)) {
-        return fail("時間格式不正確");
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+        await db().batch(stmts.slice(i, i + CHUNK_SIZE));
       }
-      if (timeToMinutes(startTime) >= timeToMinutes(endTime)) {
-        return fail("結束時間必須晚於開始時間");
-      }
-
-      await db()
-        .prepare(
-          "UPDATE slots SET status = 'closed', updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND time >= ? AND time < ?",
-        )
-        .bind(nowTs, shop.id, date, startTime, endTime)
-        .run();
 
       return Response.json({ ok: true });
     }
@@ -1017,19 +1122,29 @@ export async function POST(req: Request) {
     if (b.action === "open_range") {
       const date = String(b.date || "");
       if (!validDate(date)) return fail("日期不正確");
+      const nowStr = nowLocal();
+      const todayStr = nowStr.slice(0, 10);
+      if (date < todayStr) {
+        return fail("無法開啟已過去的日期");
+      }
+
       const allDay = !!b.allDay;
       const interval =
         shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
           ? shop.slot_interval
           : DEFAULT_SLOT_INTERVAL;
-      const nowStr = nowLocal();
       const nowTs = Date.now();
 
       const openTime = shop.open_time || DEFAULT_OPEN_TIME;
       const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+      const baseOpenMins = timeToMinutes(openTime);
+      const baseCloseMins = timeToMinutes(closeTime);
+      const openDays = parseOpenDays(shop.open_days);
+      const [dy, dm, dd] = date.split("-").map(Number);
+      const isOpenDay = openDays.includes(new Date(dy, dm - 1, dd).getDay());
 
-      let startMins = timeToMinutes(openTime);
-      let endMins = timeToMinutes(closeTime);
+      let startMins = baseOpenMins;
+      let endMins = baseCloseMins;
 
       if (!allDay) {
         const startTime = String(b.startTime || "");
@@ -1044,43 +1159,35 @@ export async function POST(req: Request) {
       if (startMins >= endMins) {
         return fail("結束時間必須晚於開始時間");
       }
-
-      const stmts = [];
-      if (allDay) {
-        stmts.push(
-          db()
-            .prepare(
-              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed'",
-            )
-            .bind(nowTs, shop.id, date),
-        );
-      } else {
-        stmts.push(
-          db()
-            .prepare(
-              "UPDATE slots SET status = 'open', updated = ? WHERE shop_id = ? AND date = ? AND status = 'closed' AND time >= ? AND time < ?",
-            )
-            .bind(
-              nowTs,
-              shop.id,
-              date,
-              minutesToTime(startMins),
-              minutesToTime(endMins),
-            ),
-        );
+      if (!allDay && `${date}T${minutesToTime(endMins)}` <= nowStr) {
+        return fail("無法開啟已過去的時段");
       }
 
+      const futureTimes: string[] = [];
       for (let m = startMins; m < endMins; m += interval) {
         const t = minutesToTime(m);
         if (`${date}T${t}` <= nowStr) continue;
-        stmts.push(
-          db()
-            .prepare(
-              "INSERT INTO slots (id, shop_id, date, time, status, updated) VALUES (?, ?, ?, ?, 'open', ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', updated = excluded.updated WHERE slots.status = 'closed'",
-            )
-            .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+        futureTimes.push(t);
+      }
+
+      if (!futureTimes.length) {
+        return fail(
+          allDay
+            ? "當日營業時間已結束，無可開啟的未來時段"
+            : "所選區間已過去，無可開啟的未來時段",
         );
       }
+
+      const stmts = futureTimes.map((t) => {
+        const tMins = timeToMinutes(t);
+        const isManual =
+          !isOpenDay || tMins < baseOpenMins || tMins >= baseCloseMins ? 1 : 0;
+        return db()
+          .prepare(
+            "INSERT INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'open', ?, ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', manual = excluded.manual, updated = excluded.updated WHERE slots.status = 'closed'",
+          )
+          .bind(crypto.randomUUID(), shop.id, date, t, isManual, nowTs);
+      });
 
       const CHUNK_SIZE = 80;
       for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
@@ -1114,13 +1221,123 @@ export async function POST(req: Request) {
     if (!map[b.action]) return fail("不支援的操作");
 
     const [next, from] = map[b.action];
+    const nowTs = Date.now();
+    const slotId = String(b.slotId);
+
+    if (b.action === "cancel" || b.action === "reject") {
+      const target = await db()
+        .prepare(
+          "SELECT id, date, time, status, manual FROM slots WHERE id = ? AND shop_id = ? AND status = ?",
+        )
+        .bind(slotId, shop.id, from[0])
+        .first<{
+          id: string;
+          date: string;
+          time: string;
+          status: string;
+          manual?: number | null;
+        }>();
+
+      if (!target) {
+        return fail("時段狀態已更新，請重新整理", 409);
+      }
+
+      const dayStatus = await db()
+        .prepare(
+          "SELECT SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_cnt, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_cnt FROM slots WHERE shop_id = ? AND date = ? AND id != ? AND (blocked_by_slot_id IS NULL OR blocked_by_slot_id != ?)",
+        )
+        .bind(shop.id, target.date, slotId, slotId)
+        .first<{ open_cnt: number | null; closed_cnt: number | null }>();
+      const isDayFullClosed =
+        (dayStatus?.open_cnt || 0) === 0 && (dayStatus?.closed_cnt || 0) > 0;
+
+      const openDays = parseOpenDays(shop.open_days);
+      const baseOpenMins = timeToMinutes(shop.open_time || DEFAULT_OPEN_TIME);
+      const baseCloseMins = timeToMinutes(shop.close_time || DEFAULT_CLOSE_TIME);
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+      const [ty, tm, td] = target.date.split("-").map(Number);
+      const isOpenDay = openDays.includes(new Date(ty, tm - 1, td).getDay());
+      const isSlotValidOpen = (t: string, manualFlag?: number | null) => {
+        const m = timeToMinutes(t);
+        const offGrid =
+          (((m - baseOpenMins) % interval) + interval) % interval !== 0;
+        if (offGrid) return false;
+        if (manualFlag === 1) return true;
+        return isOpenDay && m >= baseOpenMins && m < baseCloseMins;
+      };
+
+      const blockedChildren = await db()
+        .prepare(
+          "SELECT id, time, manual FROM slots WHERE shop_id = ? AND status = 'blocked' AND blocked_by_slot_id = ?",
+        )
+        .bind(shop.id, slotId)
+        .all<{ id: string; time: string; manual?: number | null }>();
+
+      const stmts = [];
+      if (isDayFullClosed) {
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'closed', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
+            )
+            .bind(nowTs, slotId, shop.id, from[0]),
+        );
+      } else if (!isSlotValidOpen(target.time, target.manual)) {
+        stmts.push(
+          db()
+            .prepare(
+              "DELETE FROM slots WHERE id = ? AND shop_id = ? AND status = ?",
+            )
+            .bind(slotId, shop.id, from[0]),
+        );
+      } else {
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'open', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
+            )
+            .bind(nowTs, slotId, shop.id, from[0]),
+        );
+      }
+
+      for (const child of blockedChildren.results) {
+        if (isDayFullClosed) {
+          stmts.push(
+            db()
+              .prepare(
+                "UPDATE slots SET status = 'closed', blocked_by_slot_id = NULL, updated = ? WHERE id = ? AND shop_id = ?",
+              )
+              .bind(nowTs, child.id, shop.id),
+          );
+        } else if (!isSlotValidOpen(child.time, child.manual)) {
+          stmts.push(
+            db()
+              .prepare("DELETE FROM slots WHERE id = ? AND shop_id = ?")
+              .bind(child.id, shop.id),
+          );
+        } else {
+          stmts.push(
+            db()
+              .prepare(
+                "UPDATE slots SET status = 'open', blocked_by_slot_id = NULL, updated = ? WHERE id = ? AND shop_id = ?",
+              )
+              .bind(nowTs, child.id, shop.id),
+          );
+        }
+      }
+
+      await db().batch(stmts);
+      return Response.json({ ok: true });
+    }
+
     const clear =
       next === "open"
         ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL"
         : "";
 
-    const nowTs = Date.now();
-    const slotId = String(b.slotId);
     const r = await db()
       .prepare(
         `UPDATE slots SET status = ?, updated = ?${clear} WHERE id = ? AND shop_id = ? AND status = ?`,
