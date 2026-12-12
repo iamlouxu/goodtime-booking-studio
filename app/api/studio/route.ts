@@ -754,21 +754,37 @@ export async function POST(req: Request) {
     }
 
     if (b.action === "save_services") {
+      const ownedCatRows = await db()
+        .prepare("SELECT id FROM service_categories WHERE shop_id = ?")
+        .bind(shop.id)
+        .all<{ id: string }>();
+      const ownedCatIds = new Set(ownedCatRows.results.map((r) => r.id));
+
+      const ownedServiceRows = await db()
+        .prepare("SELECT id FROM services WHERE shop_id = ?")
+        .bind(shop.id)
+        .all<{ id: string }>();
+      const ownedServiceIds = new Set(ownedServiceRows.results.map((r) => r.id));
+
       const rawCats = Array.isArray(b.categories) ? b.categories : [];
       const cleanedCats: { id: string; name: string }[] = [];
       const catIdSet = new Set<string>();
+      const catIdMap = new Map<string, string>();
 
       for (const c of rawCats) {
         if (!c || typeof c !== "object") continue;
         const name = String(c.name || "").trim();
         if (!name) continue;
         if (name.length > 40) return fail("類別名稱限 40 字內");
+        const rawId = typeof c.id === "string" ? c.id.trim() : "";
         const id =
-          typeof c.id === "string" && c.id.trim()
-            ? c.id.trim()
+          rawId && ownedCatIds.has(rawId) && !catIdSet.has(rawId)
+            ? rawId
             : crypto.randomUUID();
-        if (catIdSet.has(id)) continue;
         catIdSet.add(id);
+        if (rawId && !catIdMap.has(rawId)) {
+          catIdMap.set(rawId, id);
+        }
         cleanedCats.push({ id, name });
       }
 
@@ -787,6 +803,7 @@ export async function POST(req: Request) {
         duration_minutes: number;
         price: number | null;
       }[] = [];
+      const svcIdSet = new Set<string>();
 
       for (const item of rawList) {
         if (!item || typeof item !== "object") continue;
@@ -802,10 +819,10 @@ export async function POST(req: Request) {
         ) {
           return fail("項目時間需為 15 分鐘的倍數（15～480 分鐘）");
         }
+        const rawCatId =
+          typeof item.category_id === "string" ? item.category_id.trim() : "";
         const categoryId =
-          typeof item.category_id === "string" && catIdSet.has(item.category_id)
-            ? item.category_id
-            : cleanedCats[0].id;
+          (rawCatId && catIdMap.get(rawCatId)) || cleanedCats[0].id;
 
         let price: number | null = null;
         if (
@@ -824,11 +841,15 @@ export async function POST(req: Request) {
           price = parsedPrice;
         }
 
+        const rawSvcId = typeof item.id === "string" ? item.id.trim() : "";
+        const svcId =
+          rawSvcId && ownedServiceIds.has(rawSvcId) && !svcIdSet.has(rawSvcId)
+            ? rawSvcId
+            : crypto.randomUUID();
+        svcIdSet.add(svcId);
+
         cleanedServices.push({
-          id:
-            typeof item.id === "string" && item.id.trim()
-              ? item.id.trim()
-              : crypto.randomUUID(),
+          id: svcId,
           category_id: categoryId,
           name,
           duration_minutes: duration,

@@ -1471,7 +1471,15 @@ function ServicesSettingsCard({
   const [cats, setCats] = useState<{ id: string; name: string }[]>(() =>
     categories.length
       ? categories.map((c) => ({ id: c.id, name: c.name }))
-      : [{ id: 'cat-default', name: '一般項目' }],
+      : [
+          {
+            id:
+              typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                ? crypto.randomUUID()
+                : `cat-${Date.now()}`,
+            name: '一般項目',
+          },
+        ],
   );
   const [newCatName, setNewCatName] = useState('');
   const [openCatId, setOpenCatId] = useState<string>(() => cats[0]?.id || '');
@@ -1484,7 +1492,7 @@ function ServicesSettingsCard({
       price: string;
     }[]
   >(() => {
-    const fallbackCatId = categories[0]?.id || 'cat-default';
+    const fallbackCatId = cats[0]?.id || 'cat-default';
     return services.length
       ? services.map((s) => ({
           id: s.id,
@@ -1499,7 +1507,10 @@ function ServicesSettingsCard({
         }))
       : [
           {
-            id: 'new-1',
+            id:
+              typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                ? crypto.randomUUID()
+                : `svc-${Date.now()}`,
             category_id: fallbackCatId,
             name: '',
             duration_minutes: 60,
