@@ -6271,6 +6271,199 @@ button.stat-card-featured:hover {
   }
 }
 
+/* Custom Dropdown Reveal (#247) */
+.hours-select-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hours-select-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.reveal-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.reveal-select-trigger {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--cream);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease;
+}
+
+.reveal-select.is-compact .reveal-select-trigger {
+  padding: 9px 10px;
+  font-size: 13.5px;
+  gap: 4px;
+}
+
+.reveal-select-trigger:hover:not(:disabled) {
+  border-color: var(--green-mid);
+}
+
+.reveal-select-trigger:focus-visible {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+.reveal-select.is-open .reveal-select-trigger {
+  background: #ffffff;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+.reveal-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.reveal-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.reveal-select-arrow {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.2s ease;
+}
+
+.reveal-select.is-open .reveal-select-arrow {
+  transform: rotate(180deg);
+  color: var(--green);
+}
+
+.reveal-select-menu {
+  z-index: 1200;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow:
+    0 12px 32px rgba(22, 38, 31, 0.14),
+    0 2px 8px rgba(22, 38, 31, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  font-family: inherit;
+}
+
+.reveal-select-menu.placement-bottom {
+  transform-origin: top center;
+  animation: revealMenuDown 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reveal-select-menu.placement-top {
+  transform-origin: bottom center;
+  animation: revealMenuUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes revealMenuDown {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes revealMenuUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.reveal-select-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+  animation: revealOptionIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-i, 0) * 26ms);
+}
+
+.reveal-select-menu.is-compact .reveal-select-option {
+  padding: 7px 9px;
+  font-size: 13px;
+}
+
+@keyframes revealOptionIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reveal-select-option:hover {
+  background: var(--cream);
+  color: var(--green);
+}
+
+.reveal-select-option.is-selected {
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 700;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

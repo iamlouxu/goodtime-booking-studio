@@ -43,6 +43,7 @@ import {
 } from '@/lib/liff';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
+import { RevealSelect } from '@/components/reveal-select';
 
 type Slot = {
   id: string;
@@ -1067,43 +1068,37 @@ function BusinessHoursCard({
         </div>
 
         <div className="hours-row">
-          <label>
-            開始時間
-            <select
+          <div className="hours-select-group">
+            <span className="hours-select-label">開始時間</span>
+            <RevealSelect
+              ariaLabel="開始時間"
               value={openTime}
-              onChange={(e) => setOpenTime(e.target.value)}
-            >
-              {timeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            打烊時間
-            <select
+              onChange={setOpenTime}
+              options={timeOptions.map((t) => ({ value: t, label: t }))}
+            />
+          </div>
+          <div className="hours-select-group">
+            <span className="hours-select-label">打烊時間</span>
+            <RevealSelect
+              ariaLabel="打烊時間"
               value={closeTime}
-              onChange={(e) => setCloseTime(e.target.value)}
-            >
-              {timeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            時段間隔
-            <select
+              onChange={setCloseTime}
+              options={timeOptions.map((t) => ({ value: t, label: t }))}
+            />
+          </div>
+          <div className="hours-select-group">
+            <span className="hours-select-label">時段間隔</span>
+            <RevealSelect
+              ariaLabel="時段間隔"
               value={interval}
-              onChange={(e) => setInterval(Number(e.target.value))}
-            >
-              <option value={15}>15 分鐘</option>
-              <option value={30}>30 分鐘</option>
-              <option value={60}>60 分鐘</option>
-            </select>
-          </label>
+              onChange={setInterval}
+              options={[
+                { value: 15, label: '15 分鐘' },
+                { value: 30, label: '30 分鐘' },
+                { value: 60, label: '60 分鐘' },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="settings-actions">
@@ -2002,68 +1997,72 @@ function SlotRangeModal({
             <div className="range-picker-group">
               <span>開始時間</span>
               <div className="time-picker-12h">
-                <select
+                <RevealSelect
+                  compact
+                  ariaLabel="開始上午或下午"
                   value={startPeriod}
-                  onChange={(e) =>
-                    setStartPeriod(e.target.value as 'AM' | 'PM')
-                  }
-                >
-                  <option value="AM">上午</option>
-                  <option value="PM">下午</option>
-                </select>
-                <select
+                  onChange={setStartPeriod}
+                  options={[
+                    { value: 'AM' as const, label: '上午' },
+                    { value: 'PM' as const, label: '下午' },
+                  ]}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="開始小時"
                   value={startHour}
-                  onChange={(e) => setStartHour(Number(e.target.value))}
-                >
-                  {hourOptions.map((h) => (
-                    <option key={h} value={h}>
-                      {h} 時
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onChange={setStartHour}
+                  options={hourOptions.map((h) => ({
+                    value: h,
+                    label: `${h} 時`,
+                  }))}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="開始分鐘"
                   value={startMin}
-                  onChange={(e) => setStartMin(Number(e.target.value))}
-                >
-                  {minuteOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {String(m).padStart(2, '0')} 分
-                    </option>
-                  ))}
-                </select>
+                  onChange={setStartMin}
+                  options={minuteOptions.map((m) => ({
+                    value: m,
+                    label: `${String(m).padStart(2, '0')} 分`,
+                  }))}
+                />
               </div>
             </div>
 
             <div className="range-picker-group">
               <span>結束時間</span>
               <div className="time-picker-12h">
-                <select
+                <RevealSelect
+                  compact
+                  ariaLabel="結束上午或下午"
                   value={endPeriod}
-                  onChange={(e) => setEndPeriod(e.target.value as 'AM' | 'PM')}
-                >
-                  <option value="AM">上午</option>
-                  <option value="PM">下午</option>
-                </select>
-                <select
+                  onChange={setEndPeriod}
+                  options={[
+                    { value: 'AM' as const, label: '上午' },
+                    { value: 'PM' as const, label: '下午' },
+                  ]}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="結束小時"
                   value={endHour}
-                  onChange={(e) => setEndHour(Number(e.target.value))}
-                >
-                  {hourOptions.map((h) => (
-                    <option key={h} value={h}>
-                      {h} 時
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onChange={setEndHour}
+                  options={hourOptions.map((h) => ({
+                    value: h,
+                    label: `${h} 時`,
+                  }))}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="結束分鐘"
                   value={endMin}
-                  onChange={(e) => setEndMin(Number(e.target.value))}
-                >
-                  {minuteOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {String(m).padStart(2, '0')} 分
-                    </option>
-                  ))}
-                </select>
+                  onChange={setEndMin}
+                  options={minuteOptions.map((m) => ({
+                    value: m,
+                    label: `${String(m).padStart(2, '0')} 分`,
+                  }))}
+                />
               </div>
             </div>
           </div>
