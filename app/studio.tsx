@@ -43,6 +43,8 @@ import {
 } from '@/lib/liff';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
+import { RevealSelect } from '@/components/reveal-select';
+import { StudioNav } from '@/components/studio-nav';
 
 type Slot = {
   id: string;
@@ -622,15 +624,23 @@ function extractConfirmTemplate(text: string, slot: Slot) {
   return tpl;
 }
 
-function Brand() {
-  return (
-    <a className="brand" href="/">
+function Brand({ clickable = true }: { clickable?: boolean }) {
+  const inner = (
+    <>
       <span className="brand-mark">
         <span />
       </span>
       <span>
         GOODTIME<small>BOOKING STUDIO</small>
       </span>
+    </>
+  );
+  if (!clickable) {
+    return <div className="brand">{inner}</div>;
+  }
+  return (
+    <a className="brand" href="/">
+      {inner}
     </a>
   );
 }
@@ -1067,43 +1077,37 @@ function BusinessHoursCard({
         </div>
 
         <div className="hours-row">
-          <label>
-            開始時間
-            <select
+          <div className="hours-select-group">
+            <span className="hours-select-label">開始時間</span>
+            <RevealSelect
+              ariaLabel="開始時間"
               value={openTime}
-              onChange={(e) => setOpenTime(e.target.value)}
-            >
-              {timeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            打烊時間
-            <select
+              onChange={setOpenTime}
+              options={timeOptions.map((t) => ({ value: t, label: t }))}
+            />
+          </div>
+          <div className="hours-select-group">
+            <span className="hours-select-label">打烊時間</span>
+            <RevealSelect
+              ariaLabel="打烊時間"
               value={closeTime}
-              onChange={(e) => setCloseTime(e.target.value)}
-            >
-              {timeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            時段間隔
-            <select
+              onChange={setCloseTime}
+              options={timeOptions.map((t) => ({ value: t, label: t }))}
+            />
+          </div>
+          <div className="hours-select-group">
+            <span className="hours-select-label">時段間隔</span>
+            <RevealSelect
+              ariaLabel="時段間隔"
               value={interval}
-              onChange={(e) => setInterval(Number(e.target.value))}
-            >
-              <option value={15}>15 分鐘</option>
-              <option value={30}>30 分鐘</option>
-              <option value={60}>60 分鐘</option>
-            </select>
-          </label>
+              onChange={setInterval}
+              options={[
+                { value: 15, label: '15 分鐘' },
+                { value: 30, label: '30 分鐘' },
+                { value: 60, label: '60 分鐘' },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="settings-actions">
@@ -2002,68 +2006,72 @@ function SlotRangeModal({
             <div className="range-picker-group">
               <span>開始時間</span>
               <div className="time-picker-12h">
-                <select
+                <RevealSelect
+                  compact
+                  ariaLabel="開始上午或下午"
                   value={startPeriod}
-                  onChange={(e) =>
-                    setStartPeriod(e.target.value as 'AM' | 'PM')
-                  }
-                >
-                  <option value="AM">上午</option>
-                  <option value="PM">下午</option>
-                </select>
-                <select
+                  onChange={setStartPeriod}
+                  options={[
+                    { value: 'AM' as const, label: '上午' },
+                    { value: 'PM' as const, label: '下午' },
+                  ]}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="開始小時"
                   value={startHour}
-                  onChange={(e) => setStartHour(Number(e.target.value))}
-                >
-                  {hourOptions.map((h) => (
-                    <option key={h} value={h}>
-                      {h} 時
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onChange={setStartHour}
+                  options={hourOptions.map((h) => ({
+                    value: h,
+                    label: `${h} 時`,
+                  }))}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="開始分鐘"
                   value={startMin}
-                  onChange={(e) => setStartMin(Number(e.target.value))}
-                >
-                  {minuteOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {String(m).padStart(2, '0')} 分
-                    </option>
-                  ))}
-                </select>
+                  onChange={setStartMin}
+                  options={minuteOptions.map((m) => ({
+                    value: m,
+                    label: `${String(m).padStart(2, '0')} 分`,
+                  }))}
+                />
               </div>
             </div>
 
             <div className="range-picker-group">
               <span>結束時間</span>
               <div className="time-picker-12h">
-                <select
+                <RevealSelect
+                  compact
+                  ariaLabel="結束上午或下午"
                   value={endPeriod}
-                  onChange={(e) => setEndPeriod(e.target.value as 'AM' | 'PM')}
-                >
-                  <option value="AM">上午</option>
-                  <option value="PM">下午</option>
-                </select>
-                <select
+                  onChange={setEndPeriod}
+                  options={[
+                    { value: 'AM' as const, label: '上午' },
+                    { value: 'PM' as const, label: '下午' },
+                  ]}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="結束小時"
                   value={endHour}
-                  onChange={(e) => setEndHour(Number(e.target.value))}
-                >
-                  {hourOptions.map((h) => (
-                    <option key={h} value={h}>
-                      {h} 時
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onChange={setEndHour}
+                  options={hourOptions.map((h) => ({
+                    value: h,
+                    label: `${h} 時`,
+                  }))}
+                />
+                <RevealSelect
+                  compact
+                  ariaLabel="結束分鐘"
                   value={endMin}
-                  onChange={(e) => setEndMin(Number(e.target.value))}
-                >
-                  {minuteOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {String(m).padStart(2, '0')} 分
-                    </option>
-                  ))}
-                </select>
+                  onChange={setEndMin}
+                  options={minuteOptions.map((m) => ({
+                    value: m,
+                    label: `${String(m).padStart(2, '0')} 分`,
+                  }))}
+                />
               </div>
             </div>
           </div>
@@ -2474,7 +2482,7 @@ export default function Studio({
   if (!loaded) {
     return (
       <div className="loading-page">
-        <Brand />
+        <Brand clickable={!customer} />
         {error ? notice : <LiquidClockLoader />}
       </div>
     );
@@ -2524,7 +2532,7 @@ export default function Studio({
   if (!shop) {
     return (
       <div className="loading-page">
-        <Brand />
+        <Brand clickable={false} />
         <h1>找不到這間工作室</h1>
         <p>請確認預約連結是否完整，或向老闆取得新的連結。</p>
       </div>
@@ -2536,7 +2544,7 @@ export default function Studio({
       <div className="booking-page">
         {notice}
         <header>
-          <Brand />
+          <Brand clickable={false} />
           <span className="booking-label">
             <LockKeyhole size={14} /> 專屬預約頁
           </span>
@@ -2899,22 +2907,14 @@ export default function Studio({
       {notice}
       <aside className="sidebar">
         <Brand />
-        <nav>
-          {navItems.map((n) => (
-            <button
-              type="button"
-              key={n.id}
-              onClick={() => setTab(n.id)}
-              className={tab === n.id ? 'active' : ''}
-            >
-              <n.icon size={18} />
-              {n.name}
-              {n.id === 'requests' && pending.length > 0 && (
-                <b className="nav-count">{pending.length}</b>
-              )}
-            </button>
-          ))}
-        </nav>
+        <StudioNav
+          items={navItems.map((n) => ({
+            ...n,
+            badge: n.id === 'requests' ? pending.length : undefined,
+          }))}
+          activeId={tab}
+          onSelect={setTab}
+        />
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
             <Link2 size={17} />
@@ -3034,7 +3034,7 @@ export default function Studio({
                     <div className="toolbar-end">
                       <button
                         type="button"
-                        className="btn ghost apply-hours-btn"
+                        className="btn primary apply-hours-btn"
                         disabled={busy}
                         onClick={() =>
                           void act(
@@ -3043,18 +3043,7 @@ export default function Studio({
                           )
                         }
                       >
-                        <Sparkles size={14} />
-                        套用營業時間開放本月
-                      </button>
-                      <button
-                        type="button"
-                        className="text-btn"
-                        onClick={() => {
-                          editMonth(dateNow().slice(0, 7));
-                          setSelected(dateNow());
-                        }}
-                      >
-                        回到今天
+                        套用營業時間
                       </button>
                     </div>
                   </div>
