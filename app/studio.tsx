@@ -623,15 +623,23 @@ function extractConfirmTemplate(text: string, slot: Slot) {
   return tpl;
 }
 
-function Brand() {
-  return (
-    <a className="brand" href="/">
+function Brand({ clickable = true }: { clickable?: boolean }) {
+  const inner = (
+    <>
       <span className="brand-mark">
         <span />
       </span>
       <span>
         GOODTIME<small>BOOKING STUDIO</small>
       </span>
+    </>
+  );
+  if (!clickable) {
+    return <div className="brand">{inner}</div>;
+  }
+  return (
+    <a className="brand" href="/">
+      {inner}
     </a>
   );
 }
@@ -2473,7 +2481,7 @@ export default function Studio({
   if (!loaded) {
     return (
       <div className="loading-page">
-        <Brand />
+        <Brand clickable={!customer} />
         {error ? notice : <LiquidClockLoader />}
       </div>
     );
@@ -2523,7 +2531,7 @@ export default function Studio({
   if (!shop) {
     return (
       <div className="loading-page">
-        <Brand />
+        <Brand clickable={false} />
         <h1>找不到這間工作室</h1>
         <p>請確認預約連結是否完整，或向老闆取得新的連結。</p>
       </div>
@@ -2535,7 +2543,7 @@ export default function Studio({
       <div className="booking-page">
         {notice}
         <header>
-          <Brand />
+          <Brand clickable={false} />
           <span className="booking-label">
             <LockKeyhole size={14} /> 專屬預約頁
           </span>
