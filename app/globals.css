@@ -370,6 +370,10 @@ label > span {
   margin-top: 28px;
 }
 
+.mobile-tab-indicator {
+  display: none;
+}
+
 .sidebar nav,
 .sidebar-others {
   display: flex;
@@ -4467,44 +4471,83 @@ button.stat-card-featured:hover {
     font-size: 13px;
   }
   .sidebar {
-    inset: auto 0 0 0;
-    width: 100%;
-    height: calc(66px + env(safe-area-inset-bottom));
-    padding: 0 0 env(safe-area-inset-bottom);
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(12px);
-    border-right: 0;
-    border-top: 1px solid var(--border);
+    inset: auto 12px calc(10px + env(safe-area-inset-bottom)) 12px;
+    width: auto;
+    max-width: 440px;
+    margin: 0 auto;
+    height: 62px;
+    padding: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--card) 92%, var(--cream));
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in srgb, var(--green) 14%, var(--border));
+    box-shadow:
+      0 10px 28px color-mix(in srgb, var(--green) 14%, rgba(22, 38, 31, 0.12)),
+      0 2px 6px rgba(22, 38, 31, 0.06);
     z-index: 40;
   }
   .sidebar > .brand {
     display: none;
   }
   .sidebar nav {
+    position: relative;
     margin: 0;
+    padding: 5px 6px;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 0;
-    height: 66px;
+    gap: 2px;
+    height: 62px;
+    box-sizing: border-box;
+  }
+  .mobile-tab-indicator {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: 999px;
+    background: var(--green-soft);
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform, width;
+  }
+  .mobile-tab-indicator.is-animated {
+    transition:
+      transform 0.34s cubic-bezier(0.22, 1.08, 0.36, 1),
+      width 0.34s cubic-bezier(0.22, 1.08, 0.36, 1),
+      height 0.34s cubic-bezier(0.22, 1.08, 0.36, 1),
+      opacity 0.16s ease;
   }
   .sidebar nav button {
-    border-radius: 0;
-    padding: 10px 4px 8px;
+    position: relative;
+    z-index: 1;
+    border-radius: 999px;
+    padding: 4px 2px;
     font-size: 10px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    height: 66px;
+    gap: 3px;
+    height: 52px;
     align-items: center;
     justify-content: center;
+    background: transparent;
+    color: var(--muted);
+    transition: color 0.24s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .sidebar nav button:hover {
+    background: transparent;
   }
   .sidebar nav button.active {
-    background: var(--pink-soft);
+    background: transparent;
     color: var(--green);
-    box-shadow: inset 0 3px 0 var(--green);
+    box-shadow: none;
   }
   .sidebar nav button.active svg {
     color: var(--green);
+  }
+  .sidebar nav button .nav-count {
+    z-index: 2;
   }
   .main-shell {
     margin-left: 0;
@@ -4589,11 +4632,39 @@ button.stat-card-featured:hover {
     padding: 0 16px;
     margin-top: 20px;
   }
-  .calendar-toolbar,
   .section-top {
     padding: 14px 12px 8px;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .calendar-toolbar {
+    padding: 14px 12px 10px;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .calendar-toolbar .month-switch {
+    gap: 6px;
+    min-width: 0;
+  }
+  .calendar-toolbar .month-switch h2 {
+    font-size: 15px;
+  }
+  .calendar-toolbar .month-switch .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+  .calendar-toolbar .toolbar-end {
+    width: auto;
+    flex-shrink: 0;
+    justify-content: flex-end;
+  }
+  .calendar-toolbar .apply-hours-btn {
+    padding: 7px 11px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .legend {
     padding: 6px 12px 12px;

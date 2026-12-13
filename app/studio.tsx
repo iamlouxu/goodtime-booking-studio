@@ -44,6 +44,7 @@ import {
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
+import { StudioNav } from '@/components/studio-nav';
 
 type Slot = {
   id: string;
@@ -2906,22 +2907,14 @@ export default function Studio({
       {notice}
       <aside className="sidebar">
         <Brand />
-        <nav>
-          {navItems.map((n) => (
-            <button
-              type="button"
-              key={n.id}
-              onClick={() => setTab(n.id)}
-              className={tab === n.id ? 'active' : ''}
-            >
-              <n.icon size={18} />
-              {n.name}
-              {n.id === 'requests' && pending.length > 0 && (
-                <b className="nav-count">{pending.length}</b>
-              )}
-            </button>
-          ))}
-        </nav>
+        <StudioNav
+          items={navItems.map((n) => ({
+            ...n,
+            badge: n.id === 'requests' ? pending.length : undefined,
+          }))}
+          activeId={tab}
+          onSelect={setTab}
+        />
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
             <Link2 size={17} />
@@ -3041,7 +3034,7 @@ export default function Studio({
                     <div className="toolbar-end">
                       <button
                         type="button"
-                        className="btn ghost apply-hours-btn"
+                        className="btn primary apply-hours-btn"
                         disabled={busy}
                         onClick={() =>
                           void act(
@@ -3050,18 +3043,7 @@ export default function Studio({
                           )
                         }
                       >
-                        <Sparkles size={14} />
-                        套用營業時間開放本月
-                      </button>
-                      <button
-                        type="button"
-                        className="text-btn"
-                        onClick={() => {
-                          editMonth(dateNow().slice(0, 7));
-                          setSelected(dateNow());
-                        }}
-                      >
-                        回到今天
+                        套用營業時間
                       </button>
                     </div>
                   </div>
