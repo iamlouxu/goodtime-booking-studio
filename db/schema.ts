@@ -31,6 +31,8 @@ export const shops = sqliteTable("shops", {
   autoOpenDay: integer("auto_open_day"),
   autoOpenLastMonth: text("auto_open_last_month"),
   minAdvanceDays: integer("min_advance_days").default(0),
+  showPrice: integer("show_price").default(1),
+  showDuration: integer("show_duration").default(1),
 });
 
 export const serviceCategories = sqliteTable("service_categories", {
