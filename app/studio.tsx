@@ -4388,12 +4388,12 @@ function Poster({
     ctx.textAlign = 'center';
     const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
     if (hasTopEyebrow) {
-      ctx.font = `600 ${layout.eyebrowFont}px "Noto Serif TC", serif`;
+      ctx.font = `600 ${layout.eyebrowFont}px "Inter", "Noto Sans TC", sans-serif`;
       ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
 
     if (showStudioTitle && studioTitle.trim().length > 0) {
-      ctx.font = `600 ${layout.titleFont}px "Noto Serif TC", serif`;
+      ctx.font = `600 ${layout.titleFont}px "Inter", "Noto Sans TC", sans-serif`;
       let title = studioTitle.trim();
       while (ctx.measureText(title).width > 860 && title.length > 1) {
         title = title.slice(0, -2) + '…';
@@ -4405,12 +4405,12 @@ function Poster({
       );
     }
 
-    ctx.font = `italic ${layout.monthFont}px "Noto Serif TC", serif`;
+    ctx.font = `italic ${layout.monthFont}px "Inter", "Noto Sans TC", sans-serif`;
     ctx.fillStyle = accent;
     ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = `500 ${layout.dateFont}px "Noto Serif TC", serif`;
+    ctx.font = `500 ${layout.dateFont}px "Inter", "Noto Sans TC", sans-serif`;
     ctx.fillText(
       `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
@@ -4424,7 +4424,7 @@ function Poster({
     const w = 912 / 7;
     const h = layout.gridH / rows;
 
-    ctx.font = `600 ${layout.weekdayFont}px "Noto Serif TC", serif`;
+    ctx.font = `600 ${layout.weekdayFont}px "Inter", "Noto Sans TC", sans-serif`;
     weekdays.forEach((v, i) =>
       ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
     );
@@ -4443,7 +4443,7 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = `600 ${h < 115 ? 19 : 22}px "Noto Serif TC", serif`;
+      ctx.font = `600 ${h < 115 ? 19 : 22}px "Inter", "Noto Sans TC", sans-serif`;
       ctx.fillText(
         String(Number(date.slice(8))),
         cx + 12,
@@ -4471,7 +4471,7 @@ function Poster({
           h > 155 ? 26 : 22,
           (h - slotStartOffset + 6) / Math.max(ranges.length, 1),
         );
-        ctx.font = `600 ${font}px "Noto Serif TC", serif`;
+        ctx.font = `600 ${font}px "Inter", "Noto Sans TC", sans-serif`;
         ctx.textAlign = 'center';
         ranges.forEach((rangeStr, j) =>
           ctx.fillText(
@@ -4482,7 +4482,7 @@ function Poster({
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = `${h < 115 ? 15 : 17}px "Noto Serif TC", serif`;
+        ctx.font = `${h < 115 ? 15 : 17}px "Inter", "Noto Sans TC", sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -4494,11 +4494,11 @@ function Poster({
     const hasFooterHeadline =
       showFooterHeadline && footerHeadline.trim().length > 0;
     if (hasFooterHeadline) {
-      ctx.font = `600 ${layout.footerHeadlineFont}px "Noto Serif TC", serif`;
+      ctx.font = `600 ${layout.footerHeadlineFont}px "Inter", "Noto Sans TC", sans-serif`;
       ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
     }
     if (showFooterSubtext && footerSubtext.trim().length > 0) {
-      ctx.font = `${layout.footerSubtextFont}px "Noto Serif TC", serif`;
+      ctx.font = `${layout.footerSubtextFont}px "Inter", "Noto Sans TC", sans-serif`;
       ctx.fillText(
         footerSubtext.trim(),
         540,
@@ -4512,7 +4512,7 @@ function Poster({
     ctx.textAlign = 'right';
     ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;
-    ctx.font = '500 14px "Noto Serif TC", serif';
+    ctx.font = '500 14px "Inter", "Noto Sans TC", sans-serif';
     ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
     ctx.restore();
   }, [
