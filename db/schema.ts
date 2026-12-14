@@ -47,6 +47,7 @@ export const serviceCategories = sqliteTable("service_categories", {
   isRequired: integer("is_required").notNull().default(0),
   note: text("note"),
   notePublic: integer("note_public").notNull().default(1),
+  requiresCategoryIds: text("requires_category_ids"),
   deletedAt: integer("deleted_at"),
 });
 
@@ -84,6 +85,7 @@ export const slots = sqliteTable(
     note: text("note"),
     bookingId: text("booking_id"),
     serviceId: text("service_id"),
+    serviceIds: text("service_ids"),
     blockedBySlotId: text("blocked_by_slot_id"),
     manual: integer("manual").default(0),
     updated: integer("updated").notNull(),

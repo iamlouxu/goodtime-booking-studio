@@ -51,6 +51,12 @@ import {
   type StudioCategoryRecord,
   type StudioServiceRecord,
 } from '@/components/services-settings-card';
+import {
+  CustomerServicePicker,
+  evaluateCustomerSelection,
+  formatEstimatePrice,
+  parseBookedSnapshots,
+} from '@/components/customer-service-picker';
 
 type Slot = {
   id: string;
@@ -62,6 +68,7 @@ type Slot = {
   note?: string;
   booking_id?: string;
   service_id?: string | null;
+  service_ids?: string | null;
 };
 
 type Shop = {
@@ -94,11 +101,6 @@ function formatDuration(minutes: number): string {
   if (h > 0 && m > 0) return `${h} 小時 ${m} 分鐘`;
   if (h > 0) return `${h} 小時`;
   return `${m} 分鐘`;
-}
-
-function formatPrice(price?: number | null): string {
-  if (price === null || price === undefined) return '';
-  return `NT$ ${price.toLocaleString()}`;
 }
 
 function normalizeTaiwanMobile(raw: string): string | null {
@@ -1340,114 +1342,34 @@ function AutoOpenCard({
   );
 }
 
-function ServiceAccordionList({
-  categories,
-  services,
-  selectedId,
-  showPrice = true,
-  showDuration = true,
-  onSelect,
-}: {
-  categories: ServiceCategory[];
-  services: ServiceItem[];
-  selectedId: string;
-  showPrice?: boolean;
-  showDuration?: boolean;
-  onSelect: (serviceId: string) => void;
-}) {
-  const grouped = (() => {
-    const groups: { id: string; name: string; items: ServiceItem[] }[] = [];
-    const usedIds = new Set<string>();
-    for (const cat of categories) {
-      const items = services.filter((s) => s.category_id === cat.id);
-      if (items.length) {
-        groups.push({ id: cat.id, name: cat.name, items });
-        items.forEach((it) => usedIds.add(it.id));
-      }
+function formatBookedSlotSummary(
+  slot: Slot,
+  services: ServiceItem[],
+): { label: string; duration: number } | null {
+  const snaps = parseBookedSnapshots(slot.service_ids);
+  if (snaps.length > 0) {
+    const names = snaps.map((s) =>
+      s.pricing_mode === 'quantity' && s.quantity > 0
+        ? `${s.name} ×${s.quantity}`
+        : s.name,
+    );
+    const totalDur = snaps.reduce(
+      (sum, s) =>
+        sum +
+        (s.duration_mode === 'per_unit'
+          ? s.duration_minutes * s.quantity
+          : s.duration_minutes),
+      0,
+    );
+    return { label: names.join('、'), duration: totalDur };
+  }
+  if (slot.service_id) {
+    const svc = services.find((item) => item.id === slot.service_id);
+    if (svc) {
+      return { label: svc.name, duration: svc.duration_minutes };
     }
-    const uncategorized = services.filter((s) => !usedIds.has(s.id));
-    if (uncategorized.length) {
-      groups.push({ id: '__other', name: '其他項目', items: uncategorized });
-    }
-    return groups;
-  })();
-
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-
-  return (
-    <div className="service-accordion-list">
-      {grouped.map((group) => {
-        const isOpen = !!expanded[group.id];
-        return (
-          <div className="service-accordion" key={group.id}>
-            <button
-              type="button"
-              className="service-accordion-trigger"
-              aria-expanded={isOpen}
-              onClick={() =>
-                setExpanded((prev) => ({
-                  ...prev,
-                  [group.id]: !prev[group.id],
-                }))
-              }
-            >
-              <span>{group.name}</span>
-              <ChevronDown
-                size={16}
-                className={`service-accordion-arrow ${isOpen ? 'open' : ''}`}
-              />
-            </button>
-            <div
-              className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
-              aria-hidden={!isOpen}
-            >
-              <div className="accordion-collapse-inner">
-                <div className="service-accordion-items">
-                  {group.items.map((svc) => {
-                    const active = svc.id === selectedId;
-                    const hasPrice =
-                      showPrice &&
-                      svc.price !== null &&
-                      svc.price !== undefined;
-                    const hasMeta = showDuration || hasPrice;
-                    return (
-                      <button
-                        type="button"
-                        key={svc.id}
-                        tabIndex={isOpen ? 0 : -1}
-                        className={`service-pick-card ${active ? 'active' : ''}`}
-                        onClick={() => onSelect(svc.id)}
-                      >
-                        <div className="service-pick-info">
-                          <strong>{svc.name}</strong>
-                          {hasMeta && (
-                            <span className="service-pick-meta">
-                              {showDuration && (
-                                <>
-                                  <Clock3 size={13} />
-                                  {formatDuration(svc.duration_minutes)}
-                                </>
-                              )}
-                              {hasPrice && <em>{formatPrice(svc.price)}</em>}
-                            </span>
-                          )}
-                        </div>
-                        {active && (
-                          <span className="service-pick-check">
-                            <Check size={14} />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+  }
+  return null;
 }
 
 type DayRange = {
@@ -1950,9 +1872,7 @@ function DayScheduleContent({
       ) : bookedSlots.length > 0 ? (
         <div className="day-booked-list">
           {bookedSlots.map((s) => {
-            const svc = s.service_id
-              ? services.find((item) => item.id === s.service_id)
-              : null;
+            const bookedSummary = formatBookedSlotSummary(s, services);
             return (
               <div className="day-booked-card" key={s.id}>
                 <div className="day-booked-head">
@@ -1969,9 +1889,12 @@ function DayScheduleContent({
                 <div className="day-booked-meta">
                   <b>{s.customer || '貴賓'}</b>
                   {s.phone && <span>{s.phone}</span>}
-                  {svc && (
+                  {bookedSummary && (
                     <em>
-                      {svc.name} · {formatDuration(svc.duration_minutes)}
+                      {bookedSummary.label}
+                      {bookedSummary.duration > 0
+                        ? ` · ${formatDuration(bookedSummary.duration)}`
+                        : ''}
                     </em>
                   )}
                 </div>
@@ -2047,7 +1970,9 @@ export default function Studio({
   const [ownerDaySheetOpen, setOwnerDaySheetOpen] = useState(false);
   const [newName, setNewName] = useState('我的美甲工作室');
   const [pick, setPick] = useState<Slot | null>(null);
-  const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [selectedItems, setSelectedItems] = useState<Record<string, number>>(
+    {},
+  );
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneError, setPhoneError] = useState('');
@@ -2125,9 +2050,14 @@ export default function Studio({
       setCategories(Array.isArray(j.categories) ? j.categories : []);
       const nextServices = Array.isArray(j.services) ? j.services : [];
       setServices(nextServices);
-      setSelectedServiceId((prev) =>
-        prev && nextServices.some((s) => s.id === prev) ? prev : '',
-      );
+      setSelectedItems((prev) => {
+        const validIds = new Set(nextServices.map((s: ServiceItem) => s.id));
+        const next: Record<string, number> = {};
+        for (const [id, qty] of Object.entries(prev)) {
+          if (validIds.has(id) && qty > 0) next[id] = qty;
+        }
+        return next;
+      });
       if (j.shop && !editingThemeRef.current) {
         const nextTheme = parseShopTheme(j.shop.theme);
         setTheme((prev) =>
@@ -2224,13 +2154,25 @@ export default function Studio({
     scrollAnimRef.current = requestAnimationFrame(step);
   }, []);
 
+  const parsedRules = parseCategoryRules(shop?.category_rules);
+  const selectionEval = evaluateCustomerSelection(
+    selectedItems,
+    categories,
+    services,
+    parsedRules,
+  );
+  const canShowTimes = services.length === 0 || selectionEval.canProceed;
+  const prevCanShowTimesRef = useRef(false);
+
   useEffect(() => {
-    if (!dateSheetOpen || !selectedServiceId || pick || success) return;
+    const prev = prevCanShowTimesRef.current;
+    prevCanShowTimesRef.current = dateSheetOpen && canShowTimes;
+    if (!dateSheetOpen || !canShowTimes || prev || pick || success) return;
     const id = requestAnimationFrame(() => {
       smoothScrollSheetTo(timesSectionRef.current);
     });
     return () => cancelAnimationFrame(id);
-  }, [dateSheetOpen, selectedServiceId, pick, success, smoothScrollSheetTo]);
+  }, [dateSheetOpen, canShowTimes, pick, success, smoothScrollSheetTo]);
 
   useEffect(() => {
     if (!dateSheetOpen || !pick || success) return;
@@ -2299,13 +2241,15 @@ export default function Studio({
     customer && minAdvanceDays > 0
       ? addDaysToDateStr(dateNow(), minAdvanceDays)
       : undefined;
-  const activeService =
-    services.find((s) => s.id === selectedServiceId) || null;
-  const activeServiceDuration = activeService?.duration_minutes || slotInterval;
-  const calendarMinDuration =
-    services.length > 0
-      ? Math.min(...services.map((s) => s.duration_minutes))
+  const activeServiceDuration =
+    selectionEval.totalDuration > 0
+      ? selectionEval.totalDuration
       : slotInterval;
+  const positiveDurations = services
+    .map((s) => s.duration_minutes)
+    .filter((d) => d > 0);
+  const calendarMinDuration =
+    positiveDurations.length > 0 ? Math.min(...positiveDurations) : slotInterval;
   const daySlotsForSelected = slots.filter((s) => s.date === selected);
   const selectedSlots = customer
     ? daySlotsForSelected.filter((s) =>
@@ -2471,7 +2415,7 @@ export default function Studio({
               selected={selected}
               onSelect={(d) => {
                 setSelected(d);
-                setSelectedServiceId('');
+                setSelectedItems({});
                 setPick(null);
                 setSuccess(null);
                 setDateSheetOpen(true);
@@ -2491,7 +2435,7 @@ export default function Studio({
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setDateSheetOpen(false);
-                setSelectedServiceId('');
+                setSelectedItems({});
                 setPick(null);
                 setSuccess(null);
               }
@@ -2515,24 +2459,30 @@ export default function Studio({
                     {shop.name}
                     <br />
                     {pick.date} · {pick.time}
-                    {activeService &&
+                    {selectionEval.totalCount > 0 &&
                       (() => {
                         const showDur = shop.show_duration !== 0;
-                        const showPrc =
-                          shop.show_price !== 0 &&
-                          activeService.price !== null &&
-                          activeService.price !== undefined;
+                        const showPrc = shop.show_price !== 0;
+                        const namesText = selectionEval.entries
+                          .map((e) =>
+                            e.service.pricing_mode === 'quantity'
+                              ? `${e.service.name} ×${e.quantity}`
+                              : e.service.name,
+                          )
+                          .join('、');
                         const metaParts: string[] = [];
-                        if (showDur)
+                        if (showDur && selectionEval.totalDuration > 0) {
                           metaParts.push(
-                            formatDuration(activeService.duration_minutes),
+                            formatDuration(selectionEval.totalDuration),
                           );
-                        if (showPrc)
-                          metaParts.push(formatPrice(activeService.price));
+                        }
+                        if (showPrc) {
+                          metaParts.push(formatEstimatePrice(selectionEval));
+                        }
                         return (
                           <>
                             <br />
-                            {activeService.name}
+                            {namesText}
                             {metaParts.length > 0 &&
                               `（${metaParts.join(' · ')}）`}
                           </>
@@ -2563,7 +2513,7 @@ export default function Studio({
                     className={`btn ${success.lineFallbackUrl && !success.lineSent ? '' : 'primary '}sheet-full-btn`}
                     onClick={() => {
                       setDateSheetOpen(false);
-                      setSelectedServiceId('');
+                      setSelectedItems({});
                       setPick(null);
                       setSuccess(null);
                       if (success.lineSent) {
@@ -2587,7 +2537,7 @@ export default function Studio({
                       aria-label="關閉"
                       onClick={() => {
                         setDateSheetOpen(false);
-                        setSelectedServiceId('');
+                        setSelectedItems({});
                         setPick(null);
                       }}
                     >
@@ -2597,24 +2547,46 @@ export default function Studio({
 
                   {services.length > 0 && (
                     <div className="sheet-service-field">
-                      <span className="sheet-field-label">預約項目</span>
-                      <div className="sheet-service-accordion">
-                        <ServiceAccordionList
-                          categories={categories}
-                          services={services}
-                          selectedId={selectedServiceId}
-                          showPrice={shop.show_price !== 0}
-                          showDuration={shop.show_duration !== 0}
-                          onSelect={(id) => {
-                            setSelectedServiceId(id);
-                            setPick(null);
-                          }}
-                        />
-                      </div>
+                      <CustomerServicePicker
+                        categories={categories}
+                        services={services}
+                        rules={parsedRules}
+                        selection={selectedItems}
+                        showPrice={shop.show_price !== 0}
+                        showDuration={shop.show_duration !== 0}
+                        onChangeSelection={(next) => {
+                          setSelectedItems(next);
+                          if (pick) {
+                            const nextEval = evaluateCustomerSelection(
+                              next,
+                              categories,
+                              services,
+                              parsedRules,
+                            );
+                            const nextDur =
+                              nextEval.totalDuration > 0
+                                ? nextEval.totalDuration
+                                : slotInterval;
+                            const stillBookable =
+                              nextEval.canProceed &&
+                              canBookStartSlot(
+                                pick,
+                                nextDur,
+                                daySlotsForSelected,
+                                slotInterval,
+                                now,
+                                minBookableDate,
+                              );
+                            if (!stillBookable) {
+                              setPick(null);
+                            }
+                          }
+                        }}
+                      />
                     </div>
                   )}
 
-                  {(services.length === 0 || !!activeService) && (
+                  {canShowTimes && (
                     <div
                       ref={timesSectionRef}
                       className="sheet-times-section sheet-reveal"
@@ -2664,7 +2636,13 @@ export default function Studio({
                             action: 'book',
                             shopId: shop.id,
                             slotId: pick.id,
-                            serviceId: activeService?.id || '',
+                            serviceId: selectionEval.entries[0]?.service.id || '',
+                            selectedServices: selectionEval.entries.map(
+                              (e) => ({
+                                id: e.service.id,
+                                quantity: e.quantity,
+                              }),
+                            ),
                             name: f.get('name'),
                             phone: normalized,
                           });
@@ -2672,13 +2650,21 @@ export default function Studio({
                             const customerName = String(
                               f.get('name') || '',
                             ).trim();
+                            const serviceSummaryForLine =
+                              selectionEval.entries
+                                .map((e) =>
+                                  e.service.pricing_mode === 'quantity'
+                                    ? `${e.service.name} ×${e.quantity}`
+                                    : e.service.name,
+                                )
+                                .join('、') || undefined;
                             const lineMessage = formatBookingLineMessage({
                               shopName: shop.name,
                               date: pick.date,
                               time: pick.time,
                               customerName,
                               phone: normalized,
-                              serviceName: activeService?.name,
+                              serviceName: serviceSummaryForLine,
                             });
                             const fallbackUrl = lineOaId
                               ? buildLineOaMessageUrl(lineOaId, lineMessage)
@@ -3326,7 +3312,7 @@ export default function Studio({
               />
 
               <ServicesSettingsCard
-                key={`${shop.show_price ?? 1}:${shop.show_duration ?? 1}:${shop.category_rules ?? ''}__${categories.map((c) => `${c.id}:${c.name}:${c.selection_mode ?? ''}:${c.is_required ?? 0}:${c.note ?? ''}:${c.note_public ?? 1}`).join('|')}__${services.map((s) => `${s.id}:${s.category_id}:${s.name}:${s.duration_minutes}:${s.price ?? ''}:${s.pricing_mode ?? ''}:${s.price_unit ?? ''}:${s.max_quantity ?? ''}:${s.duration_mode ?? ''}:${s.note ?? ''}:${s.note_public ?? 1}`).join('|')}`}
+                key={`${shop.show_price ?? 1}:${shop.show_duration ?? 1}:${shop.category_rules ?? ''}__${categories.map((c) => `${c.id}:${c.name}:${c.selection_mode ?? ''}:${c.is_required ?? 0}:${c.note ?? ''}:${c.note_public ?? 1}:${c.requires_category_ids ?? ''}`).join('|')}__${services.map((s) => `${s.id}:${s.category_id}:${s.name}:${s.duration_minutes}:${s.price ?? ''}:${s.pricing_mode ?? ''}:${s.price_unit ?? ''}:${s.max_quantity ?? ''}:${s.duration_mode ?? ''}:${s.note ?? ''}:${s.note_public ?? 1}`).join('|')}`}
                 categories={categories}
                 services={services}
                 categoryRules={parseCategoryRules(shop.category_rules)}
@@ -4017,9 +4003,7 @@ function SlotRow({
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
   onConfirmed?: (slot: Slot) => void;
 }) {
-  const bookedService = s.service_id
-    ? services.find((svc) => svc.id === s.service_id)
-    : null;
+  const bookedSummary = formatBookedSlotSummary(s, services);
 
   async function go(action: string) {
     if (
@@ -4052,9 +4036,12 @@ function SlotRow({
           <>
             <div className="customer-name-row">
               <h3>{s.customer}</h3>
-              {bookedService && (
+              {bookedSummary && (
                 <span className="slot-service-badge">
-                  {bookedService.name} · {formatDuration(bookedService.duration_minutes)}
+                  {bookedSummary.label}
+                  {bookedSummary.duration > 0
+                    ? ` · ${formatDuration(bookedSummary.duration)}`
+                    : ''}
                 </span>
               )}
             </div>

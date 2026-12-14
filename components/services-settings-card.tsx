@@ -34,6 +34,7 @@ export type StudioCategoryRecord = {
   is_required?: number;
   note?: string | null;
   note_public?: number;
+  requires_category_ids?: string | null;
 };
 
 export type StudioServiceRecord = {
@@ -50,6 +51,7 @@ export type StudioServiceRecord = {
   duration_mode?: 'fixed' | 'per_unit';
   note?: string | null;
   note_public?: number;
+  requires_category_ids?: string | null;
 };
 
 export type SaveServicesPayload = {
@@ -63,6 +65,7 @@ export type SaveServicesPayload = {
     is_required: boolean;
     note: string;
     note_public: boolean;
+    requires_category_ids: string[];
   }[];
   services: {
     id: string;
@@ -86,6 +89,7 @@ type LocalCategory = {
   is_required: boolean;
   note: string;
   note_public: boolean;
+  requires_category_ids: string[];
 };
 
 type LocalServiceRow = {
@@ -138,6 +142,17 @@ export function parseCategoryRules(raw?: string | null): CategoryRule[] {
   }
 }
 
+export function parseRequiresCategoryIds(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
 export function ServicesSettingsCard({
   categories,
   services,
@@ -167,6 +182,9 @@ export function ServicesSettingsCard({
           is_required: Boolean(c.is_required),
           note: c.note ?? '',
           note_public: c.note_public !== 0,
+          requires_category_ids: parseRequiresCategoryIds(
+            c.requires_category_ids,
+          ),
         }))
       : [
           {
@@ -179,6 +197,7 @@ export function ServicesSettingsCard({
             is_required: false,
             note: '',
             note_public: true,
+            requires_category_ids: [],
           },
         ],
   );
@@ -240,6 +259,9 @@ export function ServicesSettingsCard({
   const [newCatName, setNewCatName] = useState('');
   const [openCatIds, setOpenCatIds] = useState<Set<string>>(() => new Set());
   const [openCatNoteIds, setOpenCatNoteIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [openCatCompatIds, setOpenCatCompatIds] = useState<Set<string>>(
     () => new Set(),
   );
   const [openItemId, setOpenItemId] = useState<string | null>(null);
@@ -380,6 +402,15 @@ export function ServicesSettingsCard({
     });
   }
 
+  function toggleCatCompat(catId: string) {
+    setOpenCatCompatIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(catId)) next.delete(catId);
+      else next.add(catId);
+      return next;
+    });
+  }
+
   function expandAllCats() {
     setOpenCatIds(new Set(cats.map((c) => c.id)));
   }
@@ -387,6 +418,7 @@ export function ServicesSettingsCard({
   function collapseAllCats() {
     setOpenCatIds(new Set());
     setOpenCatNoteIds(new Set());
+    setOpenCatCompatIds(new Set());
     setOpenItemId(null);
     setSortingItemsCatId(null);
   }
@@ -404,6 +436,7 @@ export function ServicesSettingsCard({
         is_required: false,
         note: '',
         note_public: true,
+        requires_category_ids: [],
       },
     ]);
     setIsSortingCats(false);
@@ -418,7 +451,14 @@ export function ServicesSettingsCard({
 
   function executeRemoveCategory(catId: string) {
     if (cats.length <= 1) return;
-    const nextCats = cats.filter((c) => c.id !== catId);
+    const nextCats = cats
+      .filter((c) => c.id !== catId)
+      .map((c) => ({
+        ...c,
+        requires_category_ids: c.requires_category_ids.filter(
+          (id) => id !== catId,
+        ),
+      }));
     const removedItemIds = new Set(
       rows.filter((r) => r.category_id === catId).map((r) => r.id),
     );
@@ -911,6 +951,10 @@ export function ServicesSettingsCard({
               const isSortingThisCat = sortingItemsCatId === cat.id;
               const linkedRule = catRuleMap.get(cat.id) || null;
               const noteOpen = openCatNoteIds.has(cat.id);
+              const compatOpen = openCatCompatIds.has(cat.id);
+              const validReqs = cat.requires_category_ids.filter((rid) =>
+                cats.some((c) => c.id === rid && c.id !== cat.id),
+              );
               const noteStatus = getCategoryNoteStatus(cat);
               const selectionSummary = linkedRule
                 ? `屬於「${linkedRule.name}」`
@@ -1148,6 +1192,113 @@ export function ServicesSettingsCard({
                             </div>
                           </div>
                         </div>
+
+                        {/* 16 適用條件（選填，預設收合且展開才掛載） */}
+                        {cats.length > 1 && (
+                          <div
+                            className={`svc-cat-note-box ${compatOpen ? 'is-open' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              className="svc-cat-note-trigger"
+                              aria-expanded={compatOpen}
+                              onClick={() => toggleCatCompat(cat.id)}
+                            >
+                              <span className="svc-cat-note-label">
+                                <Link2 size={14} aria-hidden="true" />
+                                <strong>適用條件</strong>
+                              </span>
+                              <span className="svc-cat-note-status">
+                                <em
+                                  className={
+                                    validReqs.length > 0 ? 'is-public' : ''
+                                  }
+                                >
+                                  {validReqs.length > 0
+                                    ? `限搭配 ${validReqs.length} 個類別`
+                                    : '無限制'}
+                                </em>
+                                <ChevronDown
+                                  size={15}
+                                  className={`category-accordion-chevron ${compatOpen ? 'rotated' : ''}`}
+                                />
+                              </span>
+                            </button>
+
+                            <div
+                              className={`accordion-collapse ${compatOpen ? 'is-open' : ''}`}
+                              aria-hidden={!compatOpen}
+                            >
+                              <div className="accordion-collapse-inner">
+                                {compatOpen && (
+                                  <div className="svc-cat-note-body">
+                                    <p className="svc-note-sub">
+                                      選填・勾選後，顧客須先選擇以下任一類別的項目才可加選此類別；不勾選則所有情況皆可選。
+                                    </p>
+                                    <div className="svc-rule-cat-list">
+                                      {cats
+                                        .filter((other) => other.id !== cat.id)
+                                        .map((other) => {
+                                          const checked = validReqs.includes(
+                                            other.id,
+                                          );
+                                          return (
+                                            <button
+                                              type="button"
+                                              key={other.id}
+                                              className={`svc-rule-cat-option ${checked ? 'is-checked' : ''}`}
+                                              aria-pressed={checked}
+                                              onClick={() =>
+                                                setCats((prev) =>
+                                                  prev.map((item) => {
+                                                    if (item.id !== cat.id)
+                                                      return item;
+                                                    const has =
+                                                      item.requires_category_ids.includes(
+                                                        other.id,
+                                                      );
+                                                    return {
+                                                      ...item,
+                                                      requires_category_ids: has
+                                                        ? item.requires_category_ids.filter(
+                                                            (id) =>
+                                                              id !== other.id,
+                                                          )
+                                                        : [
+                                                            ...item.requires_category_ids,
+                                                            other.id,
+                                                          ],
+                                                    };
+                                                  }),
+                                                )
+                                              }
+                                            >
+                                              <span
+                                                className="svc-rule-check-circle"
+                                                aria-hidden="true"
+                                              >
+                                                {checked && (
+                                                  <Check
+                                                    size={12}
+                                                    strokeWidth={3}
+                                                  />
+                                                )}
+                                              </span>
+                                              <span className="svc-rule-cat-texts">
+                                                <strong>
+                                                  {other.name || '未命名類別'}
+                                                </strong>
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {/* 細項清單 + 細項排序 */}
                         <div className="category-section-head">

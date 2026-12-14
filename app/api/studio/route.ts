@@ -33,7 +33,7 @@ const db = () => {
   return env.DB;
 };
 
-const SCHEMA_VERSION = "v9.0";
+const SCHEMA_VERSION = "v9.1";
 async function ensureSchema() {
   const g = globalThis as Record<string, unknown>;
   if (g.__goodtimeSchemaVersion === SCHEMA_VERSION) return;
@@ -91,6 +91,7 @@ async function ensureSchema() {
   ensureCol(catsCols, "service_categories", "is_required", "integer DEFAULT 0");
   ensureCol(catsCols, "service_categories", "note", "text");
   ensureCol(catsCols, "service_categories", "note_public", "integer DEFAULT 1");
+  ensureCol(catsCols, "service_categories", "requires_category_ids", "text");
   ensureCol(catsCols, "service_categories", "deleted_at", "integer");
 
   ensureCol(svcsCols, "services", "category_id", "text");
@@ -104,6 +105,7 @@ async function ensureSchema() {
   ensureCol(svcsCols, "services", "deleted_at", "integer");
 
   ensureCol(slotsCols, "slots", "manual", "integer DEFAULT 0");
+  ensureCol(slotsCols, "slots", "service_ids", "text");
 
   for (const sql of missing) {
     try {
@@ -493,7 +495,7 @@ export async function GET(req: Request) {
 
     const categoryRows = await db()
       .prepare(
-        "SELECT id, shop_id, name, sort_order, selection_mode, is_required, note, note_public FROM service_categories WHERE shop_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
+        "SELECT id, shop_id, name, sort_order, selection_mode, is_required, note, note_public, requires_category_ids FROM service_categories WHERE shop_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
       )
       .bind(shop.id)
       .all<Record<string, unknown>>();
@@ -511,6 +513,7 @@ export async function GET(req: Request) {
       is_required: c.is_required ? 1 : 0,
       note_public: c.note_public === 0 ? 0 : 1,
       note: !owner && c.note_public === 0 ? null : (c.note ?? null),
+      requires_category_ids: c.requires_category_ids ?? "[]",
     }));
 
     const safeServices = serviceRows.results.map((s) => ({
@@ -580,12 +583,15 @@ export async function POST(req: Request) {
       const slotId = String(b.slotId || "");
 
       const shopRow = await db()
-        .prepare("SELECT id, slot_interval, min_advance_days FROM shops WHERE id = ?")
+        .prepare(
+          "SELECT id, slot_interval, min_advance_days, category_rules FROM shops WHERE id = ?",
+        )
         .bind(shopId)
         .first<{
           id: string;
           slot_interval?: number | null;
           min_advance_days?: number | null;
+          category_rules?: string | null;
         }>();
       if (!shopRow) {
         return fail("找不到這間工作室", 404);
@@ -602,19 +608,200 @@ export async function POST(req: Request) {
           ? shopRow.min_advance_days
           : 0;
 
-      let durationMinutes = 0;
-      if (serviceId) {
-        const svc = await db()
-          .prepare(
-            "SELECT id, duration_minutes FROM services WHERE id = ? AND shop_id = ?",
-          )
-          .bind(serviceId, shopId)
-          .first<{ id: string; duration_minutes: number }>();
-        if (!svc) {
-          return fail("所選的預約項目不存在，請重新整理頁面");
+      const activeCatsRes = await db()
+        .prepare(
+          "SELECT id, name, selection_mode, is_required, requires_category_ids FROM service_categories WHERE shop_id = ? AND deleted_at IS NULL",
+        )
+        .bind(shopId)
+        .all<{
+          id: string;
+          name: string;
+          selection_mode?: string | null;
+          is_required?: number | null;
+          requires_category_ids?: string | null;
+        }>();
+      const activeServicesRes = await db()
+        .prepare(
+          "SELECT id, category_id, name, duration_minutes, price, pricing_mode, price_unit, max_quantity, duration_mode FROM services WHERE shop_id = ? AND deleted_at IS NULL",
+        )
+        .bind(shopId)
+        .all<{
+          id: string;
+          category_id?: string | null;
+          name: string;
+          duration_minutes: number;
+          price?: number | null;
+          pricing_mode?: string | null;
+          price_unit?: string | null;
+          max_quantity?: number | null;
+          duration_mode?: string | null;
+        }>();
+
+      const activeCats = activeCatsRes.results;
+      const activeServices = activeServicesRes.results;
+      const svcMap = new Map(activeServices.map((s) => [s.id, s]));
+      const catMap = new Map(activeCats.map((c) => [c.id, c]));
+
+      const rawSelected = Array.isArray(b.selectedServices)
+        ? b.selectedServices
+        : serviceId
+          ? [{ id: serviceId, quantity: 1 }]
+          : [];
+
+      const dedupedQty = new Map<string, number>();
+      for (const entry of rawSelected) {
+        if (!entry || typeof entry !== "object") continue;
+        const sid = typeof entry.id === "string" ? entry.id.trim() : "";
+        const qty = Number(entry.quantity ?? 1);
+        if (!sid || !Number.isInteger(qty) || qty < 1) continue;
+        if (!dedupedQty.has(sid)) {
+          dedupedQty.set(sid, qty);
         }
-        durationMinutes = svc.duration_minutes;
       }
+
+      type BookedServiceSnapshot = {
+        id: string;
+        category_id: string | null;
+        name: string;
+        quantity: number;
+        price: number | null;
+        pricing_mode: "fixed" | "quantity";
+        price_unit: string | null;
+        duration_minutes: number;
+        duration_mode: "fixed" | "per_unit";
+      };
+
+      const bookedSnapshots: BookedServiceSnapshot[] = [];
+      let durationMinutes = 0;
+
+      if (activeServices.length > 0) {
+        if (dedupedQty.size === 0) {
+          return fail("請至少選擇一個預約服務項目");
+        }
+
+        const countByCat = new Map<string, number>();
+        for (const [sid, qty] of dedupedQty.entries()) {
+          const svc = svcMap.get(sid);
+          if (!svc) {
+            return fail("所選的預約項目不存在或已下架，請重新整理頁面");
+          }
+          const pricingMode =
+            svc.pricing_mode === "quantity" ? "quantity" : "fixed";
+          const maxQty =
+            svc.max_quantity && svc.max_quantity >= 1 ? svc.max_quantity : 10;
+          if (pricingMode === "fixed" && qty !== 1) {
+            return fail(`「${svc.name}」為單次計價項目，不可重複計費`);
+          }
+          if (pricingMode === "quantity" && qty > maxQty) {
+            return fail(`「${svc.name}」最多可選擇 ${maxQty} ${svc.price_unit || "個"}`);
+          }
+          const durationMode =
+            pricingMode === "quantity" && svc.duration_mode === "per_unit"
+              ? "per_unit"
+              : "fixed";
+          const itemDuration =
+            durationMode === "per_unit"
+              ? svc.duration_minutes * qty
+              : svc.duration_minutes;
+          durationMinutes += itemDuration;
+
+          const cid = svc.category_id || "";
+          if (cid) {
+            countByCat.set(cid, (countByCat.get(cid) || 0) + 1);
+          }
+
+          bookedSnapshots.push({
+            id: svc.id,
+            category_id: svc.category_id ?? null,
+            name: svc.name,
+            quantity: qty,
+            price: svc.price ?? null,
+            pricing_mode: pricingMode,
+            price_unit: svc.price_unit ?? null,
+            duration_minutes: svc.duration_minutes,
+            duration_mode: durationMode,
+          });
+        }
+
+        // Parse & validate cross-category rules
+        let parsedRules: {
+          id: string;
+          name: string;
+          category_ids: string[];
+          required: boolean;
+        }[] = [];
+        try {
+          const rawRules = JSON.parse(shopRow.category_rules || "[]");
+          if (Array.isArray(rawRules)) {
+            parsedRules = rawRules.filter(
+              (r) =>
+                r &&
+                typeof r === "object" &&
+                Array.isArray(r.category_ids) &&
+                r.category_ids.length >= 2,
+            );
+          }
+        } catch {}
+
+        const ruledCatIds = new Set<string>();
+        for (const rule of parsedRules) {
+          let groupTotal = 0;
+          for (const cid of rule.category_ids) {
+            if (!catMap.has(cid)) continue;
+            ruledCatIds.add(cid);
+            groupTotal += countByCat.get(cid) || 0;
+          }
+          if (groupTotal > 1) {
+            return fail(`「${rule.name || "跨類別限制"}」合計最多只能選擇一個項目`);
+          }
+          if (rule.required && groupTotal === 0) {
+            return fail(`請從「${rule.name || "必選群組"}」中選擇一項服務`);
+          }
+        }
+
+        // Validate independent categories
+        for (const cat of activeCats) {
+          if (ruledCatIds.has(cat.id)) continue;
+          const cnt = countByCat.get(cat.id) || 0;
+          if (cat.selection_mode !== "multiple" && cnt > 1) {
+            return fail(`「${cat.name}」最多只能選擇一個項目`);
+          }
+          if (cat.is_required && cnt === 0) {
+            return fail(`請先選擇「${cat.name}」的服務項目`);
+          }
+        }
+
+        // Validate category compatibility (requires_category_ids)
+        for (const snap of bookedSnapshots) {
+          if (!snap.category_id) continue;
+          const cat = catMap.get(snap.category_id);
+          if (!cat || !cat.requires_category_ids) continue;
+          try {
+            const reqIds = JSON.parse(cat.requires_category_ids);
+            if (Array.isArray(reqIds) && reqIds.length > 0) {
+              const validReqIds = reqIds.filter(
+                (id: unknown): id is string =>
+                  typeof id === "string" && catMap.has(id),
+              );
+              if (
+                validReqIds.length > 0 &&
+                !validReqIds.some((rid) => (countByCat.get(rid) || 0) > 0)
+              ) {
+                return fail(`「${snap.name}」須先選擇適用的主要服務項目`);
+              }
+            }
+          } catch {}
+        }
+
+        if (durationMinutes <= 0) {
+          return fail("所選項目總時長尚未設定，無法計算預約空檔，請加選主要服務");
+        }
+      }
+
+      const primaryServiceId = bookedSnapshots[0]?.id || serviceId || null;
+      const serviceIdsJson = bookedSnapshots.length
+        ? JSON.stringify(bookedSnapshots)
+        : null;
 
       const targetSlot = await db()
         .prepare(
@@ -680,14 +867,15 @@ export async function POST(req: Request) {
       const nowTs = Date.now();
       const r = await db()
         .prepare(
-          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
+          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
         )
         .bind(
           name,
           phone || null,
           note || null,
           booking,
-          serviceId || null,
+          primaryServiceId,
+          serviceIdsJson,
           nowTs,
           slotId,
           shopId,
@@ -924,6 +1112,8 @@ export async function POST(req: Request) {
         is_required: number;
         note: string | null;
         note_public: number;
+        raw_requires: string[];
+        requires_category_ids: string;
       }[] = [];
       const catIdSet = new Set<string>();
       const catIdMap = new Map<string, string>();
@@ -952,7 +1142,24 @@ export async function POST(req: Request) {
           is_required: c.is_required ? 1 : 0,
           note: rawNote || null,
           note_public: c.note_public === false || c.note_public === 0 ? 0 : 1,
+          raw_requires: Array.isArray(c.requires_category_ids)
+            ? c.requires_category_ids.filter(
+                (x: unknown): x is string => typeof x === "string",
+              )
+            : [],
+          requires_category_ids: "[]",
         });
+      }
+
+      for (const c of cleanedCats) {
+        const mappedReqs = [
+          ...new Set(
+            c.raw_requires
+              .map((rid) => catIdMap.get(rid.trim()) || "")
+              .filter((rid) => rid && rid !== c.id),
+          ),
+        ];
+        c.requires_category_ids = JSON.stringify(mappedReqs);
       }
 
       if (!cleanedCats.length) {
@@ -1157,7 +1364,7 @@ export async function POST(req: Request) {
         ...cleanedCats.map((c, idx) =>
           db()
             .prepare(
-              "INSERT INTO service_categories (id, shop_id, name, sort_order, selection_mode, is_required, note, note_public, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order, selection_mode = excluded.selection_mode, is_required = excluded.is_required, note = excluded.note, note_public = excluded.note_public, deleted_at = NULL",
+              "INSERT INTO service_categories (id, shop_id, name, sort_order, selection_mode, is_required, note, note_public, requires_category_ids, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order, selection_mode = excluded.selection_mode, is_required = excluded.is_required, note = excluded.note, note_public = excluded.note_public, requires_category_ids = excluded.requires_category_ids, deleted_at = NULL",
             )
             .bind(
               c.id,
@@ -1168,6 +1375,7 @@ export async function POST(req: Request) {
               c.is_required,
               c.note,
               c.note_public,
+              c.requires_category_ids,
             ),
         ),
         ...removedSvcIds.map((id) =>
@@ -1648,7 +1856,7 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "UPDATE slots SET status = 'closed', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
+              "UPDATE slots SET status = 'closed', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
             )
             .bind(nowTs, slotId, shop.id, from[0]),
         );
@@ -1664,7 +1872,7 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "UPDATE slots SET status = 'open', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
+              "UPDATE slots SET status = 'open', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
             )
             .bind(nowTs, slotId, shop.id, from[0]),
         );
@@ -1702,7 +1910,7 @@ export async function POST(req: Request) {
 
     const clear =
       next === "open"
-        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL"
+        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL"
         : "";
 
     const r = await db()
