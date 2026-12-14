@@ -33,6 +33,8 @@ import {
   RotateCcw,
   Eye,
   Pencil,
+  ArrowUpDown,
+  Trash2,
 } from 'lucide-react';
 import {
   buildLineOaMessageUrl,
@@ -45,6 +47,8 @@ import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
 import { StudioNav } from '@/components/studio-nav';
+import { ReorderList } from '@/components/reorder-list';
+import { ConfirmModal } from '@/components/confirm-modal';
 
 type Slot = {
   id: string;
@@ -72,6 +76,8 @@ type Shop = {
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
   min_advance_days?: number | null;
+  show_price?: number | null;
+  show_duration?: number | null;
 };
 
 type ServiceCategory = {
@@ -1358,11 +1364,15 @@ function ServiceAccordionList({
   categories,
   services,
   selectedId,
+  showPrice = true,
+  showDuration = true,
   onSelect,
 }: {
   categories: ServiceCategory[];
   services: ServiceItem[];
   selectedId: string;
+  showPrice?: boolean;
+  showDuration?: boolean;
   onSelect: (serviceId: string) => void;
 }) {
   const grouped = (() => {
@@ -1415,6 +1425,11 @@ function ServiceAccordionList({
                 <div className="service-accordion-items">
                   {group.items.map((svc) => {
                     const active = svc.id === selectedId;
+                    const hasPrice =
+                      showPrice &&
+                      svc.price !== null &&
+                      svc.price !== undefined;
+                    const hasMeta = showDuration || hasPrice;
                     return (
                       <button
                         type="button"
@@ -1425,14 +1440,17 @@ function ServiceAccordionList({
                       >
                         <div className="service-pick-info">
                           <strong>{svc.name}</strong>
-                          <span className="service-pick-meta">
-                            <Clock3 size={13} />
-                            {formatDuration(svc.duration_minutes)}
-                            {svc.price !== null &&
-                              svc.price !== undefined && (
-                                <em>{formatPrice(svc.price)}</em>
+                          {hasMeta && (
+                            <span className="service-pick-meta">
+                              {showDuration && (
+                                <>
+                                  <Clock3 size={13} />
+                                  {formatDuration(svc.duration_minutes)}
+                                </>
                               )}
-                          </span>
+                              {hasPrice && <em>{formatPrice(svc.price)}</em>}
+                            </span>
+                          )}
                         </div>
                         {active && (
                           <span className="service-pick-check">
@@ -1455,13 +1473,19 @@ function ServiceAccordionList({
 function ServicesSettingsCard({
   categories,
   services,
+  showPrice,
+  showDuration,
   busy,
   onSave,
 }: {
   categories: ServiceCategory[];
   services: ServiceItem[];
+  showPrice: boolean;
+  showDuration: boolean;
   busy: boolean;
   onSave: (payload: {
+    show_price: boolean;
+    show_duration: boolean;
     categories: { id: string; name: string }[];
     services: {
       id: string;
@@ -1486,7 +1510,22 @@ function ServicesSettingsCard({
         ],
   );
   const [newCatName, setNewCatName] = useState('');
-  const [openCatId, setOpenCatId] = useState<string>(() => cats[0]?.id || '');
+  const [localShowPrice, setLocalShowPrice] = useState(showPrice);
+  const [localShowDuration, setLocalShowDuration] = useState(showDuration);
+  const [openCatIds, setOpenCatIds] = useState<Set<string>>(() =>
+    cats[0]?.id ? new Set([cats[0].id]) : new Set(),
+  );
+  const [openItemIds, setOpenItemIds] = useState<Set<string>>(() => new Set());
+  const [isSortingCats, setIsSortingCats] = useState(false);
+  const [sortingItemsCatId, setSortingItemsCatId] = useState<string | null>(
+    null,
+  );
+  const [confirmTarget, setConfirmTarget] = useState<
+    | { type: 'category'; id: string; name: string; itemCount: number }
+    | { type: 'item'; id: string; name: string }
+    | null
+  >(null);
+
   const [rows, setRows] = useState<
     {
       id: string;
@@ -1523,26 +1562,86 @@ function ServicesSettingsCard({
         ];
   });
 
+  function toggleCat(catId: string) {
+    setOpenCatIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(catId)) {
+        next.delete(catId);
+        if (sortingItemsCatId === catId) setSortingItemsCatId(null);
+      } else {
+        next.add(catId);
+      }
+      return next;
+    });
+  }
+
+  function toggleItem(itemId: string) {
+    setOpenItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  }
+
+  function expandAllCats() {
+    setOpenCatIds(new Set(cats.map((c) => c.id)));
+  }
+
+  function collapseAllCats() {
+    setOpenCatIds(new Set());
+    setOpenItemIds(new Set());
+    setSortingItemsCatId(null);
+  }
+
   function addCategory() {
     const trimmed = newCatName.trim();
     if (!trimmed) return;
     const id = 'cat-' + Date.now();
     setCats((prev) => [...prev, { id, name: trimmed }]);
-    setOpenCatId(id);
+    setIsSortingCats(false);
+    setOpenCatIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     setNewCatName('');
   }
 
-  function removeCategory(catId: string) {
+  function executeRemoveCategory(catId: string) {
     if (cats.length <= 1) return;
     const nextCats = cats.filter((c) => c.id !== catId);
-    const fallback = nextCats[0].id;
-    setCats(nextCats);
-    setOpenCatId((prev) => (prev === catId ? fallback : prev));
-    setRows((prev) =>
-      prev.map((r) =>
-        r.category_id === catId ? { ...r, category_id: fallback } : r,
-      ),
+    const removedItemIds = new Set(
+      rows.filter((r) => r.category_id === catId).map((r) => r.id),
     );
+    setCats(nextCats);
+    setRows((prev) => prev.filter((r) => r.category_id !== catId));
+    setOpenCatIds((prev) => {
+      const next = new Set(prev);
+      next.delete(catId);
+      return next;
+    });
+    setOpenItemIds((prev) => {
+      const next = new Set(prev);
+      removedItemIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    if (sortingItemsCatId === catId) {
+      setSortingItemsCatId(null);
+    }
+  }
+
+  function executeRemoveItem(itemId: string) {
+    if (rows.length <= 1) return;
+    setRows((prev) => prev.filter((r) => r.id !== itemId));
+    setOpenItemIds((prev) => {
+      const next = new Set(prev);
+      next.delete(itemId);
+      return next;
+    });
   }
 
   function addMinutes(id: string, delta: number) {
@@ -1561,9 +1660,76 @@ function ServicesSettingsCard({
     );
   }
 
+  function reorderCategoryItems(
+    catId: string,
+    reordered: typeof rows,
+  ) {
+    setRows((prev) => {
+      let cursor = 0;
+      return prev.map((r) =>
+        r.category_id === catId ? reordered[cursor++] : r,
+      );
+    });
+  }
+
+  function buildItemSummary(item: {
+    duration_minutes: number;
+    price: string;
+  }): string {
+    const parts: string[] = [];
+    if (localShowPrice && item.price.trim() !== '') {
+      const num = Number(item.price);
+      if (!Number.isNaN(num) && num >= 0) {
+        parts.push(formatPrice(num));
+      }
+    }
+    if (localShowDuration) {
+      parts.push(formatDuration(item.duration_minutes));
+    }
+    return parts.join(' · ');
+  }
+
   return (
     <section className="card settings-card services-settings-card">
       <h2>類別與項目設定</h2>
+
+      <div className="svc-display-card">
+        <div className="svc-display-head">
+          <SlidersHorizontal size={15} aria-hidden="true" />
+          <span>統一顯示設定</span>
+        </div>
+        <div className="svc-display-rows">
+          <label className="svc-display-row">
+            <span>顯示服務價格</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={localShowPrice}
+              aria-label="顯示服務價格"
+              className={`svc-switch ${localShowPrice ? 'is-on' : ''}`}
+              onClick={() => setLocalShowPrice((v) => !v)}
+            >
+              <span className="svc-switch-thumb" />
+            </button>
+          </label>
+          <label className="svc-display-row">
+            <span>顯示施作時間</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={localShowDuration}
+              aria-label="顯示施作時間"
+              className={`svc-switch ${localShowDuration ? 'is-on' : ''}`}
+              onClick={() => setLocalShowDuration((v) => !v)}
+            >
+              <span className="svc-switch-thumb" />
+            </button>
+          </label>
+        </div>
+        <p className="svc-display-hint">
+          統一控制所有細項的摘要資訊與客人預約頁顯示。
+        </p>
+      </div>
 
       <div className="category-add-row">
         <input
@@ -1575,18 +1741,71 @@ function ServicesSettingsCard({
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
+              addCategory();
             }
           }}
         />
         <button
           type="button"
-          className="btn ghost"
+          className="btn ghost category-add-pill-btn"
           onClick={addCategory}
           disabled={!newCatName.trim()}
         >
           <Plus size={15} />
-          新增
+          新增類別
         </button>
+      </div>
+
+      <p className="svc-overview-meta">
+        共 {cats.length} 個類別 · {rows.length} 個細項
+      </p>
+
+      <div className="svc-toolbar-row">
+        <button
+          type="button"
+          className={`svc-sort-pill ${isSortingCats ? 'is-active' : ''}`}
+          disabled={cats.length < 2 && !isSortingCats}
+          onClick={() => {
+            setIsSortingCats((prev) => {
+              const next = !prev;
+              if (next) {
+                setSortingItemsCatId(null);
+              }
+              return next;
+            });
+          }}
+        >
+          {isSortingCats ? (
+            <>
+              <Check size={14} />
+              完成排序
+            </>
+          ) : (
+            <>
+              <ArrowUpDown size={14} />
+              類別排序
+            </>
+          )}
+        </button>
+
+        {!isSortingCats && (
+          <div className="svc-expand-actions">
+            <button
+              type="button"
+              className="svc-link-action"
+              onClick={expandAllCats}
+            >
+              全部展開
+            </button>
+            <button
+              type="button"
+              className="svc-link-action"
+              onClick={collapseAllCats}
+            >
+              全部收合
+            </button>
+          </div>
+        )}
       </div>
 
       <form
@@ -1596,7 +1815,15 @@ function ServicesSettingsCard({
             .map((c) => ({ ...c, name: c.name.trim() }))
             .filter((c) => c.name);
           if (!validCats.length) return;
-          const validRows = rows
+          const orderedRows: typeof rows = [];
+          for (const c of validCats) {
+            for (const r of rows) {
+              if (r.category_id === c.id) {
+                orderedRows.push(r);
+              }
+            }
+          }
+          const validRows = orderedRows
             .filter((r) => r.name.trim())
             .map((r) => ({
               id: r.id,
@@ -1608,221 +1835,418 @@ function ServicesSettingsCard({
               price: r.price.trim() === '' ? null : Number(r.price),
             }));
           if (!validRows.length) return;
-          await onSave({ categories: validCats, services: validRows });
+          setIsSortingCats(false);
+          setSortingItemsCatId(null);
+          await onSave({
+            show_price: localShowPrice,
+            show_duration: localShowDuration,
+            categories: validCats,
+            services: validRows,
+          });
         }}
       >
-        <div className="category-sections">
-          {cats.map((cat) => {
-            const catItems = rows.filter((r) => r.category_id === cat.id);
-            const isOpen = openCatId === cat.id;
-            return (
-              <div
-                className={`category-section ${isOpen ? 'is-open' : ''}`}
-                key={cat.id}
-              >
-                <button
-                  type="button"
-                  className="category-accordion-trigger"
-                  aria-expanded={isOpen}
-                  onClick={() =>
-                    setOpenCatId((prev) => (prev === cat.id ? '' : cat.id))
-                  }
-                >
-                  <span className="category-accordion-title">
+        {isSortingCats ? (
+          <div className="svc-sort-stage">
+            <p className="svc-sort-tip">按住拖曳即可調整類別順序</p>
+            <ReorderList
+              items={cats}
+              variant="category"
+              onReorder={(nextCats) => setCats(nextCats)}
+              renderContent={(cat) => {
+                const count = rows.filter(
+                  (r) => r.category_id === cat.id,
+                ).length;
+                return (
+                  <div className="reorder-cat-meta">
                     <strong>{cat.name || '未命名類別'}</strong>
-                    <em className="category-count-pill">
-                      {catItems.length} 項
-                    </em>
-                  </span>
-                  <ChevronDown
-                    size={16}
-                    className={`category-accordion-chevron ${isOpen ? 'rotated' : ''}`}
-                  />
-                </button>
+                    <span>{count} 個細項</span>
+                  </div>
+                );
+              }}
+            />
+          </div>
+        ) : (
+          <div className="category-sections">
+            {cats.map((cat) => {
+              const catItems = rows.filter((r) => r.category_id === cat.id);
+              const isOpen = openCatIds.has(cat.id);
+              const isSortingThisCat = sortingItemsCatId === cat.id;
+              return (
                 <div
-                  className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
-                  aria-hidden={!isOpen}
+                  className={`category-section ${isOpen ? 'is-open' : ''}`}
+                  key={cat.id}
                 >
-                  <div className="accordion-collapse-inner">
-                    <div className="category-accordion-body">
-                    <div className="category-edit-bar">
-                      <label className="category-name-input-wrap">
-                        <Pencil size={14} aria-hidden="true" />
-                        <input
-                          type="text"
-                          maxLength={40}
-                          value={cat.name}
-                          placeholder="類別名稱"
-                          aria-label="編輯類別名稱"
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCats((prev) =>
-                              prev.map((item) =>
-                                item.id === cat.id
-                                  ? { ...item, name: val }
-                                  : item,
-                              ),
-                            );
-                          }}
-                        />
-                      </label>
-                      {cats.length > 1 && (
-                        <button
-                          type="button"
-                          className="category-delete-btn"
-                          onClick={() => removeCategory(cat.id)}
-                        >
-                          <X size={13} />
-                          刪除類別
-                        </button>
-                      )}
-                    </div>
-                    <div className="category-section-head">
-                      <span className="category-items-label">細項清單</span>
+                  <div className="category-accordion-head">
+                    <button
+                      type="button"
+                      className="category-accordion-trigger"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleCat(cat.id)}
+                    >
+                      <span className="category-accordion-title">
+                        <strong>{cat.name || '未命名類別'}</strong>
+                        <span className="category-subcount">
+                          {catItems.length} 個細項
+                        </span>
+                      </span>
+                      <ChevronDown
+                        size={17}
+                        className={`category-accordion-chevron ${isOpen ? 'rotated' : ''}`}
+                      />
+                    </button>
+                    {cats.length > 1 && (
                       <button
                         type="button"
-                        className="text-btn"
+                        className="svc-trash-btn"
+                        aria-label={`刪除類別 ${cat.name || '未命名類別'}`}
                         onClick={() =>
-                          setRows((prev) => [
-                            ...prev,
-                            {
-                              id: 'new-' + Date.now() + '-' + prev.length,
-                              category_id: cat.id,
-                              name: '',
-                              duration_minutes: 60,
-                              price: '',
-                            },
-                          ])
+                          setConfirmTarget({
+                            type: 'category',
+                            id: cat.id,
+                            name: cat.name || '未命名類別',
+                            itemCount: catItems.length,
+                          })
                         }
                       >
-                        <Plus size={14} /> 新增細項
+                        <Trash2 size={16} />
                       </button>
-                    </div>
-                    <div className="service-cards-list">
-                  {catItems.map((item) => (
-                    <div className="service-item-card" key={item.id}>
-                      <div className="service-item-top">
-                        <div className="service-item-fields">
-                          <div className="service-item-name">
-                            <span>項目名稱</span>
+                    )}
+                  </div>
+
+                  <div
+                    className={`accordion-collapse ${isOpen ? 'is-open' : ''}`}
+                    aria-hidden={!isOpen}
+                  >
+                    <div className="accordion-collapse-inner">
+                      <div className="category-accordion-body">
+                        <div className="category-edit-bar">
+                          <label className="category-name-input-wrap">
+                            <Pencil size={14} aria-hidden="true" />
                             <input
                               type="text"
-                              maxLength={50}
-                              placeholder="例如：單色凝膠"
-                              value={item.name}
+                              maxLength={40}
+                              value={cat.name}
+                              placeholder="類別名稱"
+                              aria-label="編輯類別名稱"
                               onChange={(e) => {
                                 const val = e.target.value;
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.id === item.id ? { ...r, name: val } : r,
+                                setCats((prev) =>
+                                  prev.map((item) =>
+                                    item.id === cat.id
+                                      ? { ...item, name: val }
+                                      : item,
                                   ),
                                 );
                               }}
                             />
-                          </div>
-                          <div className="service-item-price">
-                            <span>價目（選填）</span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={999999}
-                              step={1}
-                              placeholder="NT$"
-                              value={item.price}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.id === item.id ? { ...r, price: val } : r,
-                                  ),
-                                );
-                              }}
-                            />
-                          </div>
+                          </label>
                         </div>
-                        {rows.length > 1 && (
+
+                        <div className="category-section-head">
+                          <span className="category-items-label">細項清單</span>
                           <button
                             type="button"
-                            className="icon-btn service-remove-btn"
-                            aria-label="刪除此項目"
+                            className={`svc-sort-pill svc-sort-pill--sm ${isSortingThisCat ? 'is-active' : ''}`}
+                            disabled={catItems.length < 2 && !isSortingThisCat}
                             onClick={() =>
-                              setRows((prev) =>
-                                prev.filter((r) => r.id !== item.id),
+                              setSortingItemsCatId((prev) =>
+                                prev === cat.id ? null : cat.id,
                               )
                             }
                           >
-                            <X size={15} />
+                            {isSortingThisCat ? (
+                              <>
+                                <Check size={13} />
+                                完成排序
+                              </>
+                            ) : (
+                              <>
+                                <ArrowUpDown size={13} />
+                                細項排序
+                              </>
+                            )}
                           </button>
-                        )}
-                      </div>
+                        </div>
 
-                      <div className="service-time-block">
-                        <span className="service-time-label">所需時長</span>
-                        <div className="service-time-box">
-                          <strong>{formatDuration(item.duration_minutes)}</strong>
-                          {item.duration_minutes !== 60 && (
+                        {isSortingThisCat ? (
+                          <div className="svc-sort-stage svc-sort-stage--inner">
+                            <p className="svc-sort-tip">
+                              按住拖曳即可調整細項順序
+                            </p>
+                            <ReorderList
+                              items={catItems}
+                              variant="service"
+                              onReorder={(reordered) =>
+                                reorderCategoryItems(cat.id, reordered)
+                              }
+                              renderContent={(item) => (
+                                <strong className="reorder-svc-name">
+                                  {item.name || '未命名細項'}
+                                </strong>
+                              )}
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <div className="service-cards-list">
+                              {catItems.map((item) => {
+                                const itemOpen = openItemIds.has(item.id);
+                                const summary = buildItemSummary(item);
+                                return (
+                                  <div
+                                    className={`svc-item-accordion ${itemOpen ? 'is-open' : ''}`}
+                                    key={item.id}
+                                  >
+                                    <div className="svc-item-head">
+                                      <button
+                                        type="button"
+                                        className="svc-item-trigger"
+                                        aria-expanded={itemOpen}
+                                        onClick={() => toggleItem(item.id)}
+                                      >
+                                        <span className="svc-item-summary">
+                                          <strong>
+                                            {item.name || '未命名細項'}
+                                          </strong>
+                                          {summary && (
+                                            <span className="svc-item-summary-meta">
+                                              {summary}
+                                            </span>
+                                          )}
+                                        </span>
+                                        <ChevronDown
+                                          size={16}
+                                          className={`category-accordion-chevron ${itemOpen ? 'rotated' : ''}`}
+                                        />
+                                      </button>
+                                      {rows.length > 1 && (
+                                        <button
+                                          type="button"
+                                          className="svc-trash-btn"
+                                          aria-label={`刪除細項 ${item.name || '未命名細項'}`}
+                                          onClick={() =>
+                                            setConfirmTarget({
+                                              type: 'item',
+                                              id: item.id,
+                                              name: item.name || '未命名細項',
+                                            })
+                                          }
+                                        >
+                                          <Trash2 size={15} />
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    <div
+                                      className={`accordion-collapse ${itemOpen ? 'is-open' : ''}`}
+                                      aria-hidden={!itemOpen}
+                                    >
+                                      <div className="accordion-collapse-inner">
+                                        <div className="svc-item-editor">
+                                          <label className="svc-field">
+                                            <span>項目名稱</span>
+                                            <input
+                                              type="text"
+                                              maxLength={50}
+                                              placeholder="例如：單色凝膠"
+                                              value={item.name}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setRows((prev) =>
+                                                  prev.map((r) =>
+                                                    r.id === item.id
+                                                      ? { ...r, name: val }
+                                                      : r,
+                                                  ),
+                                                );
+                                              }}
+                                            />
+                                          </label>
+
+                                          <label className="svc-field">
+                                            <span>價目（選填）</span>
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              max={999999}
+                                              step={1}
+                                              placeholder="NT$"
+                                              value={item.price}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setRows((prev) =>
+                                                  prev.map((r) =>
+                                                    r.id === item.id
+                                                      ? { ...r, price: val }
+                                                      : r,
+                                                  ),
+                                                );
+                                              }}
+                                            />
+                                          </label>
+
+                                          <div className="svc-duration-editor">
+                                            <span className="svc-field-label">
+                                              所需時長
+                                            </span>
+                                            <div className="svc-duration-display">
+                                              <strong>
+                                                {formatDuration(
+                                                  item.duration_minutes,
+                                                )}
+                                              </strong>
+                                              <span>
+                                                共 {item.duration_minutes} 分鐘
+                                              </span>
+                                            </div>
+                                            <div className="svc-duration-grid">
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes <= 15
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, -15)
+                                                }
+                                              >
+                                                −15 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes <= 15
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, -30)
+                                                }
+                                              >
+                                                −30 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes <= 15
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, -60)
+                                                }
+                                              >
+                                                −60 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes >= 480
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, 15)
+                                                }
+                                              >
+                                                +15 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes >= 480
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, 30)
+                                                }
+                                              >
+                                                +30 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes >= 480
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, 60)
+                                                }
+                                              >
+                                                +60 分
+                                              </button>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              className="svc-duration-reset"
+                                              disabled={
+                                                item.duration_minutes === 60
+                                              }
+                                              onClick={() =>
+                                                setRows((prev) =>
+                                                  prev.map((r) =>
+                                                    r.id === item.id
+                                                      ? {
+                                                          ...r,
+                                                          duration_minutes: 60,
+                                                        }
+                                                      : r,
+                                                  ),
+                                                )
+                                              }
+                                            >
+                                              <RotateCcw size={13} />
+                                              設為 1 小時
+                                            </button>
+                                          </div>
+
+                                          <button
+                                            type="button"
+                                            className="svc-done-edit-btn"
+                                            onClick={() => toggleItem(item.id)}
+                                          >
+                                            完成編輯
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              {!catItems.length && (
+                                <p className="category-empty-hint">
+                                  此類別尚未新增細項
+                                </p>
+                              )}
+                            </div>
+
                             <button
                               type="button"
-                              className="service-reset-btn"
-                              onClick={() =>
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.id === item.id
-                                      ? { ...r, duration_minutes: 60 }
-                                      : r,
-                                  ),
-                                )
-                              }
+                              className="svc-add-item-pill"
+                              onClick={() => {
+                                const newId =
+                                  'new-' + Date.now() + '-' + rows.length;
+                                setRows((prev) => [
+                                  ...prev,
+                                  {
+                                    id: newId,
+                                    category_id: cat.id,
+                                    name: '',
+                                    duration_minutes: 60,
+                                    price: '',
+                                  },
+                                ]);
+                                setOpenItemIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(newId);
+                                  return next;
+                                });
+                              }}
                             >
-                              <RotateCcw size={12} />
-                              設為 1 小時
+                              <Plus size={15} />
+                              新增細項
                             </button>
-                          )}
-                        </div>
-                        <div className="service-time-pills">
-                          <button
-                            type="button"
-                            disabled={item.duration_minutes <= 15}
-                            onClick={() => addMinutes(item.id, -15)}
-                          >
-                            - 15 分
-                          </button>
-                          <button
-                            type="button"
-                            disabled={item.duration_minutes >= 480}
-                            onClick={() => addMinutes(item.id, 15)}
-                          >
-                            + 15 分
-                          </button>
-                          <button
-                            type="button"
-                            disabled={item.duration_minutes >= 480}
-                            onClick={() => addMinutes(item.id, 30)}
-                          >
-                            + 30 分
-                          </button>
-                          <button
-                            type="button"
-                            disabled={item.duration_minutes >= 480}
-                            onClick={() => addMinutes(item.id, 60)}
-                          >
-                            + 1 小時
-                          </button>
-                        </div>
+                          </>
+                        )}
                       </div>
                     </div>
-                  ))}
-                  {!catItems.length && (
-                    <p className="category-empty-hint">此類別尚未新增細項</p>
-                  )}
-                    </div>
-                  </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         <div className="settings-actions">
           <button type="submit" className="btn primary" disabled={busy}>
@@ -1830,6 +2254,35 @@ function ServicesSettingsCard({
           </button>
         </div>
       </form>
+
+      <ConfirmModal
+        open={confirmTarget !== null}
+        title={
+          confirmTarget?.type === 'category'
+            ? `確定要刪除「${confirmTarget.name}」嗎？`
+            : `確定要刪除「${confirmTarget?.name ?? ''}」嗎？`
+        }
+        description={
+          confirmTarget?.type === 'category'
+            ? confirmTarget.itemCount > 0
+              ? `刪除此類別將會一併刪除底下的 ${confirmTarget.itemCount} 個細項，按下底部儲存後即生效。`
+              : '刪除此類別後，按下底部儲存即生效。'
+            : '刪除此細項後，按下底部儲存即生效。'
+        }
+        confirmLabel="確認刪除"
+        cancelLabel="取消"
+        tone="danger"
+        onCancel={() => setConfirmTarget(null)}
+        onConfirm={() => {
+          if (!confirmTarget) return;
+          if (confirmTarget.type === 'category') {
+            executeRemoveCategory(confirmTarget.id);
+          } else {
+            executeRemoveItem(confirmTarget.id);
+          }
+          setConfirmTarget(null);
+        }}
+      />
     </section>
   );
 }
@@ -2622,17 +3075,29 @@ export default function Studio({
                     {shop.name}
                     <br />
                     {pick.date} · {pick.time}
-                    {activeService && (
-                      <>
-                        <br />
-                        {activeService.name}（
-                        {formatDuration(activeService.duration_minutes)}
-                        {activeService.price !== null &&
-                          activeService.price !== undefined &&
-                          ` · ${formatPrice(activeService.price)}`}
-                        ）
-                      </>
-                    )}
+                    {activeService &&
+                      (() => {
+                        const showDur = shop.show_duration !== 0;
+                        const showPrc =
+                          shop.show_price !== 0 &&
+                          activeService.price !== null &&
+                          activeService.price !== undefined;
+                        const metaParts: string[] = [];
+                        if (showDur)
+                          metaParts.push(
+                            formatDuration(activeService.duration_minutes),
+                          );
+                        if (showPrc)
+                          metaParts.push(formatPrice(activeService.price));
+                        return (
+                          <>
+                            <br />
+                            {activeService.name}
+                            {metaParts.length > 0 &&
+                              `（${metaParts.join(' · ')}）`}
+                          </>
+                        );
+                      })()}
                   </p>
                   <p className="success-notice">
                     {success.lineSent
@@ -2698,6 +3163,8 @@ export default function Studio({
                           categories={categories}
                           services={services}
                           selectedId={selectedServiceId}
+                          showPrice={shop.show_price !== 0}
+                          showDuration={shop.show_duration !== 0}
                           onSelect={(id) => {
                             setSelectedServiceId(id);
                             setPick(null);
@@ -3378,9 +3845,11 @@ export default function Studio({
               />
 
               <ServicesSettingsCard
-                key={`${categories.map((c) => `${c.id}:${c.name}`).join('|')}__${services.map((s) => `${s.id}:${s.category_id}:${s.name}:${s.duration_minutes}:${s.price ?? ''}`).join('|')}`}
+                key={`${shop.show_price ?? 1}:${shop.show_duration ?? 1}__${categories.map((c) => `${c.id}:${c.name}`).join('|')}__${services.map((s) => `${s.id}:${s.category_id}:${s.name}:${s.duration_minutes}:${s.price ?? ''}`).join('|')}`}
                 categories={categories}
                 services={services}
+                showPrice={shop.show_price !== 0}
+                showDuration={shop.show_duration !== 0}
                 busy={busy}
                 onSave={async (payload) => {
                   try {

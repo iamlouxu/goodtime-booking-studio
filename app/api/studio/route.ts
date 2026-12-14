@@ -15,6 +15,8 @@ type ShopRow = {
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
   min_advance_days?: number | null;
+  show_price?: number | null;
+  show_duration?: number | null;
 };
 
 const DEFAULT_OPEN_DAYS = [2, 3, 4, 5, 6, 0];
@@ -47,6 +49,8 @@ async function ensureSchema() {
     "ALTER TABLE services ADD COLUMN category_id text",
     "ALTER TABLE services ADD COLUMN price integer",
     "ALTER TABLE shops ADD COLUMN min_advance_days integer DEFAULT 0",
+    "ALTER TABLE shops ADD COLUMN show_price integer DEFAULT 1",
+    "ALTER TABLE shops ADD COLUMN show_duration integer DEFAULT 1",
     "ALTER TABLE slots ADD COLUMN manual integer DEFAULT 0",
   ];
   for (const sql of statements) {
@@ -138,6 +142,18 @@ function normalizeShop(shop: ShopRow) {
       shop.min_advance_days <= 30
         ? shop.min_advance_days
         : 0,
+    show_price:
+      shop.show_price === 0 || shop.show_price === null
+        ? shop.show_price === 0
+          ? 0
+          : 1
+        : 1,
+    show_duration:
+      shop.show_duration === 0 || shop.show_duration === null
+        ? shop.show_duration === 0
+          ? 0
+          : 1
+        : 1,
   };
 }
 
@@ -151,6 +167,8 @@ type ShopHoursConfig = {
   auto_open_day?: number | null;
   auto_open_last_month?: string | null;
   min_advance_days?: number | null;
+  show_price?: number | null;
+  show_duration?: number | null;
 };
 
 async function applyMonthHoursForShop(
@@ -380,7 +398,7 @@ export async function GET(req: Request) {
     let owner = false;
 
     const shopCols =
-      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days";
+      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days, show_price, show_duration";
 
     if (id) {
       shop = await db()
@@ -921,7 +939,17 @@ export async function POST(req: Request) {
         return fail("項目數量上限為 60 個");
       }
 
+      const showPrice =
+        b.show_price === false || b.show_price === 0 ? 0 : 1;
+      const showDuration =
+        b.show_duration === false || b.show_duration === 0 ? 0 : 1;
+
       await db().batch([
+        db()
+          .prepare(
+            "UPDATE shops SET show_price = ?, show_duration = ? WHERE id = ?",
+          )
+          .bind(showPrice, showDuration, shop.id),
         db()
           .prepare("DELETE FROM service_categories WHERE shop_id = ?")
           .bind(shop.id),
