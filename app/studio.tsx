@@ -230,16 +230,6 @@ function mergeClosedRanges(times: string[], interval: number): string[] {
   return ranges;
 }
 
-function to24HourTime(
-  period: 'AM' | 'PM',
-  hour12: number,
-  minute: number,
-): string {
-  let h = hour12 % 12;
-  if (period === 'PM') h += 12;
-  return `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-}
-
 async function compressAvatarImage(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('請選擇圖片檔案');
@@ -2287,53 +2277,494 @@ function ServicesSettingsCard({
   );
 }
 
+type DayRange = {
+  id: string;
+  start: number;
+  end: number;
+};
+
+function mergeMinuteIntervals(
+  intervals: Array<[number, number]>,
+): Array<[number, number]> {
+  const valid = intervals
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0]);
+  if (!valid.length) return [];
+  const merged: Array<[number, number]> = [[valid[0][0], valid[0][1]]];
+  for (let i = 1; i < valid.length; i++) {
+    const last = merged[merged.length - 1];
+    if (valid[i][0] <= last[1]) {
+      last[1] = Math.max(last[1], valid[i][1]);
+    } else {
+      merged.push([valid[i][0], valid[i][1]]);
+    }
+  }
+  return merged;
+}
+
+function computeComplementIntervals(
+  baseStart: number,
+  baseEnd: number,
+  openIntervals: Array<[number, number]>,
+): Array<[number, number]> {
+  if (baseEnd <= baseStart) return [];
+  const merged = mergeMinuteIntervals(
+    openIntervals.map(([s, e]) => [
+      Math.max(baseStart, s),
+      Math.min(baseEnd, e),
+    ]),
+  );
+  if (!merged.length) return [[baseStart, baseEnd]];
+  const rest: Array<[number, number]> = [];
+  let cursor = baseStart;
+  for (const [s, e] of merged) {
+    if (s > cursor) rest.push([cursor, s]);
+    cursor = Math.max(cursor, e);
+  }
+  if (cursor < baseEnd) rest.push([cursor, baseEnd]);
+  return rest;
+}
+
+function formatMinuteRange(start: number, end: number): string {
+  const endText = end >= 24 * 60 ? '24:00' : minutesToTime(end);
+  return `${minutesToTime(start)}–${endText}`;
+}
+
+function buildTimelineTicks(baseStart: number, baseEnd: number): string[] {
+  const span = baseEnd - baseStart;
+  if (span <= 0) return [minutesToTime(baseStart)];
+  const count = 5;
+  const ticks: string[] = [];
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      ticks.push(minutesToTime(baseStart));
+    } else if (i === count - 1) {
+      ticks.push(baseEnd >= 24 * 60 ? '24:00' : minutesToTime(baseEnd));
+    } else {
+      const raw = baseStart + (span * i) / (count - 1);
+      const rounded = Math.round(raw / 30) * 30;
+      const clamped = Math.min(Math.max(rounded, baseStart), baseEnd);
+      ticks.push(minutesToTime(clamped));
+    }
+  }
+  return ticks;
+}
+
 function DayScheduleContent({
   selected,
   selectedSlots,
   services,
+  openTime,
+  closeTime,
+  slotInterval,
   busy,
-  onOpenRange,
-  onCloseRange,
+  onSaveSchedule,
   onCancelBooking,
 }: {
   selected: string;
   selectedSlots: Slot[];
   services: ServiceItem[];
+  openTime: string;
+  closeTime: string;
+  slotInterval: number;
   busy: boolean;
-  onOpenRange: () => void;
-  onCloseRange: () => void;
+  onSaveSchedule: (payload: {
+    mode: 'open_all' | 'custom' | 'closed_all';
+    ranges: { start: string; end: string }[];
+  }) => Promise<void>;
   onCancelBooking: (slotId: string) => void;
 }) {
+  const safeInterval = slotInterval > 0 ? slotInterval : 15;
+  const baseStart = timeToMinutes(openTime || '09:00');
+  const baseEnd = Math.max(
+    baseStart + safeInterval,
+    timeToMinutes(closeTime || '17:00'),
+  );
+  const totalSpan = Math.max(safeInterval, baseEnd - baseStart);
+  const todayStr = dateNow();
+  const isPastDate = selected < todayStr;
+
+  const weekdayLabel = (() => {
+    const [y, m, d] = selected.split('-').map(Number);
+    const names = [
+      '星期日',
+      '星期一',
+      '星期二',
+      '星期三',
+      '星期四',
+      '星期五',
+      '星期六',
+    ];
+    return names[new Date(y, m - 1, d).getDay()] || '';
+  })();
+
   const bookedSlots = selectedSlots
     .filter((s) => s.status === 'booked')
     .sort((a, b) => a.time.localeCompare(b.time));
 
+  const deriveInitialState = (): {
+    mode: 'open_all' | 'custom' | 'closed_all';
+    ranges: DayRange[];
+  } => {
+    const openTimes = selectedSlots
+      .filter((s) => s.status === 'open')
+      .map((s) => timeToMinutes(s.time))
+      .filter((m) => m >= baseStart && m < baseEnd)
+      .sort((a, b) => a - b);
+    const closedCount = selectedSlots.filter(
+      (s) => s.status === 'closed',
+    ).length;
+
+    if (!openTimes.length) {
+      return {
+        mode: 'closed_all',
+        ranges: [{ id: 'r-init-0', start: baseStart, end: baseEnd }],
+      };
+    }
+
+    if (closedCount === 0) {
+      return {
+        mode: 'open_all',
+        ranges: [{ id: 'r-init-0', start: baseStart, end: baseEnd }],
+      };
+    }
+
+    const mergedOpen = mergeMinuteIntervals(
+      openTimes.map((m) => [m, Math.min(baseEnd, m + safeInterval)]),
+    );
+    if (
+      mergedOpen.length === 1 &&
+      mergedOpen[0][0] <= baseStart &&
+      mergedOpen[0][1] >= baseEnd
+    ) {
+      return {
+        mode: 'open_all',
+        ranges: [{ id: 'r-init-0', start: baseStart, end: baseEnd }],
+      };
+    }
+
+    return {
+      mode: 'custom',
+      ranges: mergedOpen.map(([s, e], idx) => ({
+        id: `r-init-${idx}`,
+        start: s,
+        end: e,
+      })),
+    };
+  };
+
+  const [panelTab, setPanelTab] = useState<'schedule' | 'bookings'>('schedule');
+  const [initial] = useState(deriveInitialState);
+  const [mode, setMode] = useState<'open_all' | 'custom' | 'closed_all'>(
+    initial.mode,
+  );
+  const [ranges, setRanges] = useState<DayRange[]>(initial.ranges);
+
+  const timeOptions: number[] = [];
+  for (let m = baseStart; m <= baseEnd; m += safeInterval) {
+    timeOptions.push(m);
+  }
+  if (timeOptions[timeOptions.length - 1] !== baseEnd) {
+    timeOptions.push(baseEnd);
+  }
+
+  const effectiveOpenIntervals: Array<[number, number]> =
+    mode === 'open_all'
+      ? [[baseStart, baseEnd]]
+      : mode === 'closed_all'
+        ? []
+        : mergeMinuteIntervals(
+            ranges.map((r) => [
+              Math.max(baseStart, r.start),
+              Math.min(baseEnd, r.end),
+            ]),
+          );
+
+  const effectiveRestIntervals = computeComplementIntervals(
+    baseStart,
+    baseEnd,
+    effectiveOpenIntervals,
+  );
+
+  const timelineSegments = [
+    ...effectiveOpenIntervals.map(([s, e]) => ({
+      kind: 'open' as const,
+      start: s,
+      end: e,
+    })),
+    ...effectiveRestIntervals.map(([s, e]) => ({
+      kind: 'rest' as const,
+      start: s,
+      end: e,
+    })),
+  ].sort((a, b) => a.start - b.start);
+
+  const ticks = buildTimelineTicks(baseStart, baseEnd);
+
+  function addCustomRange() {
+    if (ranges.length >= 6) return;
+    const restGaps = computeComplementIntervals(
+      baseStart,
+      baseEnd,
+      ranges.map((r) => [r.start, r.end]),
+    );
+    const bestGap = restGaps.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0];
+    const nextStart = bestGap ? bestGap[0] : baseStart;
+    const nextEnd = bestGap ? bestGap[1] : baseEnd;
+    setRanges((prev) => [
+      ...prev,
+      {
+        id: `r-${Date.now()}-${prev.length}`,
+        start: nextStart,
+        end: Math.max(nextStart + safeInterval, nextEnd),
+      },
+    ]);
+  }
+
   return (
-    <>
-      <div className="day-panel-title">
+    <div className="day-schedule-panel">
+      <div className="day-panel-date-head">
         <h2>{selected.replace(/-/g, ' / ')}</h2>
+        {weekdayLabel && (
+          <span className="day-panel-weekday">{weekdayLabel}</span>
+        )}
       </div>
 
-      <div className="day-panel-actions">
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={busy}
-          onClick={onCloseRange}
-        >
-          關閉預約
-        </button>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={busy}
-          onClick={onOpenRange}
-        >
-          開啟預約
-        </button>
-      </div>
+      <SlidingPillGroup
+        className="day-panel-top-tabs"
+        value={panelTab}
+        onChange={setPanelTab}
+        items={[
+          { key: 'schedule', content: '調整時段' },
+          {
+            key: 'bookings',
+            content:
+              bookedSlots.length > 0
+                ? `當日預約 (${bookedSlots.length})`
+                : '當日預約',
+          },
+        ]}
+      />
 
-      {bookedSlots.length > 0 ? (
+      {panelTab === 'schedule' ? (
+        <div className="day-adjust-wrap">
+          <div className="day-hours-banner">
+            <span className="day-hours-banner-label">預設營業時間</span>
+            <strong className="day-hours-banner-val">
+              {openTime} — {closeTime}
+            </strong>
+          </div>
+
+          <SlidingPillGroup
+            className="day-mode-tabs"
+            value={mode}
+            onChange={(nextMode) => {
+              setMode(nextMode);
+              if (nextMode === 'custom' && ranges.length === 0) {
+                setRanges([
+                  { id: `r-${Date.now()}`, start: baseStart, end: baseEnd },
+                ]);
+              }
+            }}
+            items={[
+              { key: 'open_all', content: '整天開放' },
+              { key: 'custom', content: '自訂時段' },
+              { key: 'closed_all', content: '整天休息' },
+            ]}
+          />
+
+          {mode === 'custom' && (
+            <div className="day-custom-section">
+              <h3 className="day-section-title">當日開放時段</h3>
+              <div className="day-range-list">
+                {ranges.map((r) => {
+                  const startChoices = timeOptions.filter((m) => m < baseEnd);
+                  const endChoices = timeOptions.filter((m) => m > r.start);
+                  return (
+                    <div className="day-range-card" key={r.id}>
+                      <div className="day-range-field">
+                        <span>開始時間</span>
+                        <div className="day-time-select-wrap">
+                          <select
+                            aria-label="開始時間"
+                            value={r.start}
+                            disabled={isPastDate || busy}
+                            onChange={(e) => {
+                              const nextStart = Number(e.target.value);
+                              setRanges((prev) =>
+                                prev.map((item) =>
+                                  item.id === r.id
+                                    ? {
+                                        ...item,
+                                        start: nextStart,
+                                        end:
+                                          item.end <= nextStart
+                                            ? Math.min(
+                                                baseEnd,
+                                                nextStart + safeInterval,
+                                              )
+                                            : item.end,
+                                      }
+                                    : item,
+                                ),
+                              );
+                            }}
+                          >
+                            {startChoices.map((m) => (
+                              <option key={m} value={m}>
+                                {minutesToTime(m)}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            size={14}
+                            className="day-time-select-ico"
+                          />
+                        </div>
+                      </div>
+
+                      <span className="day-range-dash" aria-hidden="true">
+                        —
+                      </span>
+
+                      <div className="day-range-field">
+                        <span>結束時間</span>
+                        <div className="day-time-select-wrap">
+                          <select
+                            aria-label="結束時間"
+                            value={r.end}
+                            disabled={isPastDate || busy}
+                            onChange={(e) => {
+                              const nextEnd = Number(e.target.value);
+                              setRanges((prev) =>
+                                prev.map((item) =>
+                                  item.id === r.id
+                                    ? { ...item, end: nextEnd }
+                                    : item,
+                                ),
+                              );
+                            }}
+                          >
+                            {endChoices.map((m) => (
+                              <option key={m} value={m}>
+                                {m >= 24 * 60 ? '24:00' : minutesToTime(m)}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            size={14}
+                            className="day-time-select-ico"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="day-range-del"
+                        aria-label="刪除此時段"
+                        disabled={ranges.length <= 1 || isPastDate || busy}
+                        onClick={() =>
+                          setRanges((prev) =>
+                            prev.filter((item) => item.id !== r.id),
+                          )
+                        }
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="day-add-range-pill"
+                disabled={ranges.length >= 6 || isPastDate || busy}
+                onClick={addCustomRange}
+              >
+                <Plus size={15} />
+                新增時段
+              </button>
+
+              <p className="day-custom-hint">未設定的時段將自動關閉預約。</p>
+            </div>
+          )}
+
+          <div className="day-preview-section">
+            <h3 className="day-section-title">調整結果預覽</h3>
+            <div
+              className="day-timeline-bar"
+              role="img"
+              aria-label="當日開放與休息時段預覽長條圖"
+            >
+              {timelineSegments.map((seg, idx) => (
+                <span
+                  key={`${seg.kind}-${idx}`}
+                  className={`day-timeline-seg day-timeline-seg--${seg.kind}`}
+                  style={{
+                    width: `${((seg.end - seg.start) / totalSpan) * 100}%`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="day-timeline-ticks">
+              {ticks.map((tick, idx) => (
+                <span key={`${tick}-${idx}`}>{tick}</span>
+              ))}
+            </div>
+
+            <div className="day-preview-legend">
+              <div className="day-legend-row">
+                <span className="day-legend-label">
+                  <i className="day-legend-dot day-legend-dot--open" />
+                  開放時段
+                </span>
+                <strong className="day-legend-val day-legend-val--open">
+                  {effectiveOpenIntervals.length
+                    ? effectiveOpenIntervals
+                        .map(([s, e]) => formatMinuteRange(s, e))
+                        .join('、')
+                    : '無'}
+                </strong>
+              </div>
+              <div className="day-legend-row">
+                <span className="day-legend-label day-legend-label--rest">
+                  <i className="day-legend-dot day-legend-dot--rest" />
+                  休息時段
+                </span>
+                <strong className="day-legend-val day-legend-val--rest">
+                  {effectiveRestIntervals.length
+                    ? effectiveRestIntervals
+                        .map(([s, e]) => formatMinuteRange(s, e))
+                        .join('、')
+                    : '無'}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          {isPastDate && (
+            <p className="day-past-hint">已過去的日期無法調整預約時段。</p>
+          )}
+
+          <button
+            type="button"
+            className="btn primary day-save-btn"
+            disabled={busy || isPastDate}
+            onClick={() =>
+              void onSaveSchedule({
+                mode,
+                ranges: effectiveOpenIntervals.map(([s, e]) => ({
+                  start: minutesToTime(s),
+                  end: e >= 24 * 60 ? '23:59' : minutesToTime(e),
+                })),
+              })
+            }
+          >
+            {busy ? '儲存中…' : '確認並儲存'}
+          </button>
+        </div>
+      ) : bookedSlots.length > 0 ? (
         <div className="day-booked-list">
           {bookedSlots.map((s) => {
             const svc = s.service_id
@@ -2371,178 +2802,7 @@ function DayScheduleContent({
           <p>尚無已確認預約</p>
         </div>
       )}
-    </>
-  );
-}
-
-function SlotRangeModal({
-  mode,
-  date,
-  slotInterval,
-  openTime,
-  busy,
-  onSubmit,
-  onClose,
-}: {
-  mode: 'close' | 'open';
-  date: string;
-  slotInterval: number;
-  openTime: string;
-  busy: boolean;
-  onSubmit: (payload: {
-    allDay: boolean;
-    startTime?: string;
-    endTime?: string;
-  }) => Promise<void>;
-  onClose: () => void;
-}) {
-  const safeInterval = slotInterval > 0 ? slotInterval : 15;
-  const openOffset = timeToMinutes(openTime || '09:00') % safeInterval;
-  const minuteOptions =
-    safeInterval === 60
-      ? [openOffset]
-      : safeInterval === 30
-        ? [openOffset, (openOffset + 30) % 60].sort((a, b) => a - b)
-        : [0, 15, 30, 45];
-  const defaultMin = minuteOptions[0] ?? 0;
-
-  const [scope, setScope] = useState<'range' | 'all'>('range');
-  const [startPeriod, setStartPeriod] = useState<'AM' | 'PM'>('PM');
-  const [startHour, setStartHour] = useState(1);
-  const [startMin, setStartMin] = useState(defaultMin);
-  const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('PM');
-  const [endHour, setEndHour] = useState(3);
-  const [endMin, setEndMin] = useState(defaultMin);
-
-  const hourOptions = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-
-  return (
-    <Modal
-      title={mode === 'close' ? '關閉預約' : '開啟預約'}
-      onClose={onClose}
-    >
-      <form
-        className="range-modal-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (scope === 'all') {
-            await onSubmit({ allDay: true });
-            return;
-          }
-          await onSubmit({
-            allDay: false,
-            startTime: to24HourTime(startPeriod, startHour, startMin),
-            endTime: to24HourTime(endPeriod, endHour, endMin),
-          });
-        }}
-      >
-        <p className="range-modal-date">
-          {date.slice(0, 4)} 年 {Number(date.slice(5, 7))} 月{' '}
-          {Number(date.slice(8))} 日
-        </p>
-
-        <SlidingPillGroup
-          className="range-mode-tabs"
-          value={scope}
-          onChange={setScope}
-          items={[
-            { key: 'range', content: '選擇區間' },
-            {
-              key: 'all',
-              content: mode === 'close' ? '整天關閉' : '整天開啟',
-            },
-          ]}
-        />
-
-        {scope === 'range' && (
-          <div className="range-pickers">
-            <div className="range-picker-group">
-              <span>開始時間</span>
-              <div className="time-picker-12h">
-                <RevealSelect
-                  compact
-                  ariaLabel="開始上午或下午"
-                  value={startPeriod}
-                  onChange={setStartPeriod}
-                  options={[
-                    { value: 'AM' as const, label: '上午' },
-                    { value: 'PM' as const, label: '下午' },
-                  ]}
-                />
-                <RevealSelect
-                  compact
-                  ariaLabel="開始小時"
-                  value={startHour}
-                  onChange={setStartHour}
-                  options={hourOptions.map((h) => ({
-                    value: h,
-                    label: `${h} 時`,
-                  }))}
-                />
-                <RevealSelect
-                  compact
-                  ariaLabel="開始分鐘"
-                  value={startMin}
-                  onChange={setStartMin}
-                  options={minuteOptions.map((m) => ({
-                    value: m,
-                    label: `${String(m).padStart(2, '0')} 分`,
-                  }))}
-                />
-              </div>
-            </div>
-
-            <div className="range-picker-group">
-              <span>結束時間</span>
-              <div className="time-picker-12h">
-                <RevealSelect
-                  compact
-                  ariaLabel="結束上午或下午"
-                  value={endPeriod}
-                  onChange={setEndPeriod}
-                  options={[
-                    { value: 'AM' as const, label: '上午' },
-                    { value: 'PM' as const, label: '下午' },
-                  ]}
-                />
-                <RevealSelect
-                  compact
-                  ariaLabel="結束小時"
-                  value={endHour}
-                  onChange={setEndHour}
-                  options={hourOptions.map((h) => ({
-                    value: h,
-                    label: `${h} 時`,
-                  }))}
-                />
-                <RevealSelect
-                  compact
-                  ariaLabel="結束分鐘"
-                  value={endMin}
-                  onChange={setEndMin}
-                  options={minuteOptions.map((m) => ({
-                    value: m,
-                    label: `${String(m).padStart(2, '0')} 分`,
-                  }))}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        <button type="submit" className="btn primary" disabled={busy}>
-          {busy
-            ? '處理中…'
-            : scope === 'all'
-              ? mode === 'close'
-                ? '確認整天關閉'
-                : '確認整天開啟'
-              : mode === 'close'
-                ? '確認關閉區間'
-                : '確認開啟區間'}
-        </button>
-      </form>
-    </Modal>
+    </div>
   );
 }
 
@@ -2601,9 +2861,6 @@ export default function Studio({
   }, []);
   const [tab, setTab] = useState<TabKey>('calendar');
   const [busy, setBusy] = useState(false);
-  const [rangeModalMode, setRangeModalMode] = useState<'close' | 'open' | null>(
-    null,
-  );
   const [ownerDaySheetOpen, setOwnerDaySheetOpen] = useState(false);
   const [newName, setNewName] = useState('我的美甲工作室');
   const [pick, setPick] = useState<Slot | null>(null);
@@ -3533,12 +3790,33 @@ export default function Studio({
 
                 <aside className="card day-panel">
                   <DayScheduleContent
+                    key={`${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${shop.open_time}:${shop.close_time}:${slotInterval}`}
                     selected={selected}
                     selectedSlots={selectedSlots}
                     services={services}
+                    openTime={shop.open_time || '09:00'}
+                    closeTime={shop.close_time || '17:00'}
+                    slotInterval={slotInterval}
                     busy={busy}
-                    onCloseRange={() => setRangeModalMode('close')}
-                    onOpenRange={() => setRangeModalMode('open')}
+                    onSaveSchedule={async ({ mode, ranges }) => {
+                      const msg =
+                        mode === 'open_all'
+                          ? '已設為整天開放'
+                          : mode === 'closed_all'
+                            ? '已設為整天休息'
+                            : '已更新當日開放時段';
+                      try {
+                        await act(
+                          {
+                            action: 'set_day_schedule',
+                            date: selected,
+                            mode,
+                            ranges,
+                          },
+                          msg,
+                        );
+                      } catch {}
+                    }}
                     onCancelBooking={(slotId) => {
                       if (
                         !confirm(
@@ -3580,12 +3858,34 @@ export default function Studio({
                       <X size={18} />
                     </button>
                     <DayScheduleContent
+                      key={`sheet__${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${shop.open_time}:${shop.close_time}:${slotInterval}`}
                       selected={selected}
                       selectedSlots={selectedSlots}
                       services={services}
+                      openTime={shop.open_time || '09:00'}
+                      closeTime={shop.close_time || '17:00'}
+                      slotInterval={slotInterval}
                       busy={busy}
-                      onCloseRange={() => setRangeModalMode('close')}
-                      onOpenRange={() => setRangeModalMode('open')}
+                      onSaveSchedule={async ({ mode, ranges }) => {
+                        const msg =
+                          mode === 'open_all'
+                            ? '已設為整天開放'
+                            : mode === 'closed_all'
+                              ? '已設為整天休息'
+                              : '已更新當日開放時段';
+                        try {
+                          await act(
+                            {
+                              action: 'set_day_schedule',
+                              date: selected,
+                              mode,
+                              ranges,
+                            },
+                            msg,
+                          );
+                          setOwnerDaySheetOpen(false);
+                        } catch {}
+                      }}
                       onCancelBooking={(slotId) => {
                         if (
                           !confirm(
@@ -3864,36 +4164,6 @@ export default function Studio({
           )}
         </main>
       </div>
-
-      {rangeModalMode && (
-        <SlotRangeModal
-          mode={rangeModalMode}
-          date={selected}
-          slotInterval={slotInterval}
-          openTime={shop.open_time || '09:00'}
-          busy={busy}
-          onClose={() => setRangeModalMode(null)}
-          onSubmit={async ({ allDay, startTime, endTime }) => {
-            try {
-              const action =
-                rangeModalMode === 'close' ? 'close_range' : 'open_range';
-              const msg =
-                rangeModalMode === 'close'
-                  ? allDay
-                    ? '已整天關閉預約'
-                    : '已關閉指定區間'
-                  : allDay
-                    ? '已整天開啟預約'
-                    : '已開啟指定區間';
-              await act(
-                { action, date: selected, allDay, startTime, endTime },
-                msg,
-              );
-              setRangeModalMode(null);
-            } catch {}
-          }}
-        />
-      )}
 
       {confirmModal && (
         <Modal

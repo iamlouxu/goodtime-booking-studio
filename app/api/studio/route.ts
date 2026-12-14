@@ -1064,6 +1064,118 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
+    if (b.action === "set_day_schedule") {
+      const date = String(b.date || "");
+      if (!validDate(date)) return fail("日期不正確");
+      const nowStr = nowLocal();
+      const todayStr = nowStr.slice(0, 10);
+      if (date < todayStr) {
+        return fail("無法調整已過去的日期");
+      }
+
+      const mode = String(b.mode || "");
+      if (!["open_all", "custom", "closed_all"].includes(mode)) {
+        return fail("模式不正確");
+      }
+
+      const openTime = shop.open_time || DEFAULT_OPEN_TIME;
+      const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+      const baseStartMins = timeToMinutes(openTime);
+      const baseEndMins = timeToMinutes(closeTime);
+      if (baseStartMins >= baseEndMins) {
+        return fail("請先設定正確的預設營業時間");
+      }
+
+      const openDays = parseOpenDays(shop.open_days);
+      const [dy, dm, dd] = date.split("-").map(Number);
+      const isOpenDay = openDays.includes(new Date(dy, dm - 1, dd).getDay());
+      const nowTs = Date.now();
+
+      let openRanges: Array<[number, number]> = [];
+      if (mode === "open_all") {
+        openRanges = [[baseStartMins, baseEndMins]];
+      } else if (mode === "custom") {
+        const rawRanges = Array.isArray(b.ranges) ? b.ranges : [];
+        if (!rawRanges.length) {
+          return fail("請至少設定一個開放時段，或改選「整天休息」");
+        }
+        for (const r of rawRanges) {
+          if (!r || typeof r !== "object") continue;
+          const startStr = String(r.start || "");
+          const endStr = String(r.end || "");
+          if (!validTime(startStr) || !validTime(endStr)) {
+            return fail("時間格式不正確");
+          }
+          const sMins = timeToMinutes(startStr);
+          const eMins = timeToMinutes(endStr);
+          if (sMins >= eMins) {
+            return fail("結束時間必須晚於開始時間");
+          }
+          const clampedStart = Math.max(baseStartMins, sMins);
+          const clampedEnd = Math.min(baseEndMins, eMins);
+          if (clampedStart < clampedEnd) {
+            openRanges.push([clampedStart, clampedEnd]);
+          }
+        }
+        if (!openRanges.length) {
+          return fail("請在預設營業時間內設定有效的開放時段");
+        }
+      }
+
+      const stmts = [
+        db()
+          .prepare(
+            "UPDATE slots SET status = 'closed', manual = 0, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND (time < ? OR time >= ?)",
+          )
+          .bind(nowTs, shop.id, date, openTime, closeTime),
+      ];
+
+      let futureOpenCount = 0;
+      for (let m = baseStartMins; m < baseEndMins; m += interval) {
+        const t = minutesToTime(m);
+        const shouldBeOpen = openRanges.some(
+          ([rStart, rEnd]) => m >= rStart && m < rEnd,
+        );
+        if (shouldBeOpen) {
+          if (`${date}T${t}` <= nowStr) {
+            continue;
+          }
+          futureOpenCount += 1;
+          const manualFlag = isOpenDay ? 0 : 1;
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'open', ?, ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', manual = excluded.manual, updated = excluded.updated WHERE slots.status = 'closed'",
+              )
+              .bind(crypto.randomUUID(), shop.id, date, t, manualFlag, nowTs),
+          );
+        } else {
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'closed', 0, ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'closed', manual = 0, updated = excluded.updated WHERE slots.status = 'open'",
+              )
+              .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+          );
+        }
+      }
+
+      if (mode !== "closed_all" && futureOpenCount === 0 && date === todayStr) {
+        return fail("今日所選的開放時段皆已過去，無可開放的未來時段");
+      }
+
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+        await db().batch(stmts.slice(i, i + CHUNK_SIZE));
+      }
+
+      return Response.json({ ok: true });
+    }
+
     if (b.action === "close_range") {
       const date = String(b.date || "");
       if (!validDate(date)) return fail("日期不正確");
