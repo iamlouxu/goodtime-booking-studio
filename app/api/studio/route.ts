@@ -17,6 +17,7 @@ type ShopRow = {
   min_advance_days?: number | null;
   show_price?: number | null;
   show_duration?: number | null;
+  category_rules?: string | null;
 };
 
 const DEFAULT_OPEN_DAYS = [2, 3, 4, 5, 6, 0];
@@ -32,35 +33,86 @@ const db = () => {
   return env.DB;
 };
 
-let schemaEnsured = false;
+const SCHEMA_VERSION = "v9.0";
 async function ensureSchema() {
-  if (schemaEnsured) return;
-  const statements = [
-    "ALTER TABLE shops ADD COLUMN theme text",
-    "ALTER TABLE shops ADD COLUMN avatar text",
-    "ALTER TABLE shops ADD COLUMN open_days text",
-    "ALTER TABLE shops ADD COLUMN open_time text",
-    "ALTER TABLE shops ADD COLUMN close_time text",
-    "ALTER TABLE shops ADD COLUMN slot_interval integer",
-    "ALTER TABLE shops ADD COLUMN auto_open_enabled integer DEFAULT 0",
-    "ALTER TABLE shops ADD COLUMN auto_open_day integer",
-    "ALTER TABLE shops ADD COLUMN auto_open_last_month text",
-    "CREATE TABLE IF NOT EXISTS service_categories (id text PRIMARY KEY NOT NULL, shop_id text NOT NULL, name text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)",
-    "ALTER TABLE services ADD COLUMN category_id text",
-    "ALTER TABLE services ADD COLUMN price integer",
-    "ALTER TABLE shops ADD COLUMN min_advance_days integer DEFAULT 0",
-    "ALTER TABLE shops ADD COLUMN show_price integer DEFAULT 1",
-    "ALTER TABLE shops ADD COLUMN show_duration integer DEFAULT 1",
-    "ALTER TABLE slots ADD COLUMN manual integer DEFAULT 0",
-  ];
-  for (const sql of statements) {
+  const g = globalThis as Record<string, unknown>;
+  if (g.__goodtimeSchemaVersion === SCHEMA_VERSION) return;
+
+  await db()
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS service_categories (id text PRIMARY KEY NOT NULL, shop_id text NOT NULL, name text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)",
+    )
+    .run();
+
+  const [shopsInfo, catsInfo, svcsInfo, slotsInfo] = await db().batch([
+    db().prepare("PRAGMA table_info(shops)"),
+    db().prepare("PRAGMA table_info(service_categories)"),
+    db().prepare("PRAGMA table_info(services)"),
+    db().prepare("PRAGMA table_info(slots)"),
+  ]);
+
+  const colSet = (res: { results?: unknown[] }) =>
+    new Set(
+      (res.results || []).map((r) => String((r as { name?: string }).name || "")),
+    );
+
+  const shopsCols = colSet(shopsInfo);
+  const catsCols = colSet(catsInfo);
+  const svcsCols = colSet(svcsInfo);
+  const slotsCols = colSet(slotsInfo);
+
+  const missing: string[] = [];
+  const ensureCol = (
+    existing: Set<string>,
+    table: string,
+    col: string,
+    def: string,
+  ) => {
+    if (!existing.has(col)) {
+      missing.push(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    }
+  };
+
+  ensureCol(shopsCols, "shops", "theme", "text");
+  ensureCol(shopsCols, "shops", "avatar", "text");
+  ensureCol(shopsCols, "shops", "open_days", "text");
+  ensureCol(shopsCols, "shops", "open_time", "text");
+  ensureCol(shopsCols, "shops", "close_time", "text");
+  ensureCol(shopsCols, "shops", "slot_interval", "integer");
+  ensureCol(shopsCols, "shops", "auto_open_enabled", "integer DEFAULT 0");
+  ensureCol(shopsCols, "shops", "auto_open_day", "integer");
+  ensureCol(shopsCols, "shops", "auto_open_last_month", "text");
+  ensureCol(shopsCols, "shops", "min_advance_days", "integer DEFAULT 0");
+  ensureCol(shopsCols, "shops", "show_price", "integer DEFAULT 1");
+  ensureCol(shopsCols, "shops", "show_duration", "integer DEFAULT 1");
+  ensureCol(shopsCols, "shops", "category_rules", "text");
+
+  ensureCol(catsCols, "service_categories", "selection_mode", "text DEFAULT 'single'");
+  ensureCol(catsCols, "service_categories", "is_required", "integer DEFAULT 0");
+  ensureCol(catsCols, "service_categories", "note", "text");
+  ensureCol(catsCols, "service_categories", "note_public", "integer DEFAULT 1");
+  ensureCol(catsCols, "service_categories", "deleted_at", "integer");
+
+  ensureCol(svcsCols, "services", "category_id", "text");
+  ensureCol(svcsCols, "services", "price", "integer");
+  ensureCol(svcsCols, "services", "pricing_mode", "text DEFAULT 'fixed'");
+  ensureCol(svcsCols, "services", "price_unit", "text");
+  ensureCol(svcsCols, "services", "max_quantity", "integer DEFAULT 10");
+  ensureCol(svcsCols, "services", "duration_mode", "text DEFAULT 'fixed'");
+  ensureCol(svcsCols, "services", "note", "text");
+  ensureCol(svcsCols, "services", "note_public", "integer DEFAULT 1");
+  ensureCol(svcsCols, "services", "deleted_at", "integer");
+
+  ensureCol(slotsCols, "slots", "manual", "integer DEFAULT 0");
+
+  for (const sql of missing) {
     try {
       await db().prepare(sql).run();
     } catch {
-      // Column or table already exists
+      // Column already exists
     }
   }
-  schemaEnsured = true;
+  g.__goodtimeSchemaVersion = SCHEMA_VERSION;
 }
 
 const nowLocal = () =>
@@ -154,6 +206,7 @@ function normalizeShop(shop: ShopRow) {
           ? 0
           : 1
         : 1,
+    category_rules: shop.category_rules || "[]",
   };
 }
 
@@ -169,6 +222,7 @@ type ShopHoursConfig = {
   min_advance_days?: number | null;
   show_price?: number | null;
   show_duration?: number | null;
+  category_rules?: string | null;
 };
 
 async function applyMonthHoursForShop(
@@ -398,7 +452,7 @@ export async function GET(req: Request) {
     let owner = false;
 
     const shopCols =
-      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days, show_price, show_duration";
+      "id, name, description, theme, avatar, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days, show_price, show_duration, category_rules";
 
     if (id) {
       shop = await db()
@@ -439,24 +493,45 @@ export async function GET(req: Request) {
 
     const categoryRows = await db()
       .prepare(
-        "SELECT id, shop_id, name, sort_order FROM service_categories WHERE shop_id = ? ORDER BY sort_order ASC, id ASC",
+        "SELECT id, shop_id, name, sort_order, selection_mode, is_required, note, note_public FROM service_categories WHERE shop_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
       )
       .bind(shop.id)
-      .all();
+      .all<Record<string, unknown>>();
 
     const serviceRows = await db()
       .prepare(
-        "SELECT id, shop_id, category_id, name, duration_minutes, price, sort_order FROM services WHERE shop_id = ? ORDER BY sort_order ASC, id ASC",
+        "SELECT id, shop_id, category_id, name, duration_minutes, price, sort_order, pricing_mode, price_unit, max_quantity, duration_mode, note, note_public FROM services WHERE shop_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
       )
       .bind(shop.id)
-      .all();
+      .all<Record<string, unknown>>();
+
+    const safeCategories = categoryRows.results.map((c) => ({
+      ...c,
+      selection_mode: c.selection_mode === "multiple" ? "multiple" : "single",
+      is_required: c.is_required ? 1 : 0,
+      note_public: c.note_public === 0 ? 0 : 1,
+      note: !owner && c.note_public === 0 ? null : (c.note ?? null),
+    }));
+
+    const safeServices = serviceRows.results.map((s) => ({
+      ...s,
+      pricing_mode: s.pricing_mode === "quantity" ? "quantity" : "fixed",
+      price_unit: s.price_unit ?? null,
+      max_quantity:
+        typeof s.max_quantity === "number" && s.max_quantity >= 1
+          ? s.max_quantity
+          : 10,
+      duration_mode: s.duration_mode === "per_unit" ? "per_unit" : "fixed",
+      note_public: s.note_public === 0 ? 0 : 1,
+      note: !owner && s.note_public === 0 ? null : (s.note ?? null),
+    }));
 
     return Response.json(
       {
         shop: normalizeShop(shop),
         slots: rows.results,
-        categories: categoryRows.results,
-        services: serviceRows.results,
+        categories: safeCategories,
+        services: safeServices,
         serverTime: nowLocal(),
       },
       { headers: { "Cache-Control": "no-store" } },
@@ -842,7 +917,14 @@ export async function POST(req: Request) {
       const ownedServiceIds = new Set(ownedServiceRows.results.map((r) => r.id));
 
       const rawCats = Array.isArray(b.categories) ? b.categories : [];
-      const cleanedCats: { id: string; name: string }[] = [];
+      const cleanedCats: {
+        id: string;
+        name: string;
+        selection_mode: "single" | "multiple";
+        is_required: number;
+        note: string | null;
+        note_public: number;
+      }[] = [];
       const catIdSet = new Set<string>();
       const catIdMap = new Map<string, string>();
 
@@ -851,6 +933,8 @@ export async function POST(req: Request) {
         const name = String(c.name || "").trim();
         if (!name) continue;
         if (name.length > 40) return fail("類別名稱限 40 字內");
+        const rawNote = typeof c.note === "string" ? c.note.trim() : "";
+        if (rawNote.length > 500) return fail("類別備註限 500 字內");
         const rawId = typeof c.id === "string" ? c.id.trim() : "";
         const id =
           rawId && ownedCatIds.has(rawId) && !catIdSet.has(rawId)
@@ -860,7 +944,15 @@ export async function POST(req: Request) {
         if (rawId && !catIdMap.has(rawId)) {
           catIdMap.set(rawId, id);
         }
-        cleanedCats.push({ id, name });
+        cleanedCats.push({
+          id,
+          name,
+          selection_mode:
+            c.selection_mode === "multiple" ? "multiple" : "single",
+          is_required: c.is_required ? 1 : 0,
+          note: rawNote || null,
+          note_public: c.note_public === false || c.note_public === 0 ? 0 : 1,
+        });
       }
 
       if (!cleanedCats.length) {
@@ -870,6 +962,49 @@ export async function POST(req: Request) {
         return fail("類別數量上限為 20 個");
       }
 
+      const rawRules = Array.isArray(b.category_rules) ? b.category_rules : [];
+      const cleanedRules: {
+        id: string;
+        name: string;
+        category_ids: string[];
+        required: boolean;
+      }[] = [];
+      const usedRuleCatIds = new Set<string>();
+
+      for (const r of rawRules) {
+        if (!r || typeof r !== "object") continue;
+        const ruleName = String(r.name || "").trim();
+        if (!ruleName) {
+          return fail("請填寫跨類別選擇限制的名稱");
+        }
+        if (ruleName.length > 30) {
+          return fail("限制名稱限 30 字內");
+        }
+        const rawCatIds = Array.isArray(r.category_ids) ? r.category_ids : [];
+        const mappedIds: string[] = [];
+        for (const cid of rawCatIds) {
+          const str = typeof cid === "string" ? cid.trim() : "";
+          const resolved = (str && catIdMap.get(str)) || "";
+          if (resolved && !mappedIds.includes(resolved)) {
+            if (usedRuleCatIds.has(resolved)) {
+              return fail("每個服務類別最多只能加入一組跨類別選擇限制");
+            }
+            usedRuleCatIds.add(resolved);
+            mappedIds.push(resolved);
+          }
+        }
+        if (mappedIds.length < 2) {
+          return fail(`「${ruleName}」至少須包含兩個服務類別`);
+        }
+        const rawRuleId = typeof r.id === "string" ? r.id.trim() : "";
+        cleanedRules.push({
+          id: rawRuleId || crypto.randomUUID(),
+          name: ruleName,
+          category_ids: mappedIds,
+          required: Boolean(r.required),
+        });
+      }
+
       const rawList = Array.isArray(b.services) ? b.services : [];
       const cleanedServices: {
         id: string;
@@ -877,6 +1012,12 @@ export async function POST(req: Request) {
         name: string;
         duration_minutes: number;
         price: number | null;
+        pricing_mode: "fixed" | "quantity";
+        price_unit: string | null;
+        max_quantity: number;
+        duration_mode: "fixed" | "per_unit";
+        note: string | null;
+        note_public: number;
       }[] = [];
       const svcIdSet = new Set<string>();
 
@@ -888,11 +1029,11 @@ export async function POST(req: Request) {
         if (name.length > 50) return fail("項目名稱限 50 字內");
         if (
           !Number.isInteger(duration) ||
-          duration < 15 ||
-          duration > 480 ||
+          duration < 0 ||
+          duration > 720 ||
           duration % 15 !== 0
         ) {
-          return fail("項目時間需為 15 分鐘的倍數（15～480 分鐘）");
+          return fail("項目時間需為 15 分鐘的倍數（0～720 分鐘）");
         }
         const rawCatId =
           typeof item.category_id === "string" ? item.category_id.trim() : "";
@@ -916,6 +1057,42 @@ export async function POST(req: Request) {
           price = parsedPrice;
         }
 
+        const pricingMode =
+          item.pricing_mode === "quantity" ? "quantity" : "fixed";
+        const priceUnit =
+          typeof item.price_unit === "string" ? item.price_unit.trim() : "";
+        if (pricingMode === "quantity") {
+          if (!priceUnit) {
+            return fail(`「${name}」選擇依數量計價時，請填寫計價單位`);
+          }
+          if (priceUnit.length > 12) {
+            return fail("計價單位限 12 字內");
+          }
+        }
+        const parsedMaxQty =
+          item.max_quantity !== undefined && item.max_quantity !== null
+            ? Number(item.max_quantity)
+            : 10;
+        if (
+          pricingMode === "quantity" &&
+          (!Number.isInteger(parsedMaxQty) ||
+            parsedMaxQty < 1 ||
+            parsedMaxQty > 99)
+        ) {
+          return fail(`「${name}」的數量上限需為 1～99 的整數`);
+        }
+        const maxQuantity =
+          pricingMode === "quantity" ? parsedMaxQty : 10;
+        const durationMode =
+          pricingMode === "quantity" && item.duration_mode === "per_unit"
+            ? "per_unit"
+            : "fixed";
+
+        const rawSvcNote = typeof item.note === "string" ? item.note.trim() : "";
+        if (rawSvcNote.length > 500) {
+          return fail("項目備註限 500 字內");
+        }
+
         const rawSvcId = typeof item.id === "string" ? item.id.trim() : "";
         const svcId =
           rawSvcId && ownedServiceIds.has(rawSvcId) && !svcIdSet.has(rawSvcId)
@@ -929,6 +1106,13 @@ export async function POST(req: Request) {
           name,
           duration_minutes: duration,
           price,
+          pricing_mode: pricingMode,
+          price_unit: pricingMode === "quantity" ? priceUnit : null,
+          max_quantity: maxQuantity,
+          duration_mode: durationMode,
+          note: rawSvcNote || null,
+          note_public:
+            item.note_public === false || item.note_public === 0 ? 0 : 1,
         });
       }
 
@@ -943,28 +1127,60 @@ export async function POST(req: Request) {
         b.show_price === false || b.show_price === 0 ? 0 : 1;
       const showDuration =
         b.show_duration === false || b.show_duration === 0 ? 0 : 1;
+      const nowTs = Date.now();
 
-      await db().batch([
+      const keptCatIds = new Set(cleanedCats.map((c) => c.id));
+      const removedCatIds = [...ownedCatIds].filter((id) => !keptCatIds.has(id));
+      const keptSvcIds = new Set(cleanedServices.map((s) => s.id));
+      const removedSvcIds = [...ownedServiceIds].filter(
+        (id) => !keptSvcIds.has(id),
+      );
+
+      const batchStmts = [
         db()
           .prepare(
-            "UPDATE shops SET show_price = ?, show_duration = ? WHERE id = ?",
+            "UPDATE shops SET show_price = ?, show_duration = ?, category_rules = ? WHERE id = ?",
           )
-          .bind(showPrice, showDuration, shop.id),
-        db()
-          .prepare("DELETE FROM service_categories WHERE shop_id = ?")
-          .bind(shop.id),
+          .bind(
+            showPrice,
+            showDuration,
+            JSON.stringify(cleanedRules),
+            shop.id,
+          ),
+        ...removedCatIds.map((id) =>
+          db()
+            .prepare(
+              "UPDATE service_categories SET deleted_at = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL",
+            )
+            .bind(nowTs, id, shop.id),
+        ),
         ...cleanedCats.map((c, idx) =>
           db()
             .prepare(
-              "INSERT INTO service_categories (id, shop_id, name, sort_order) VALUES (?, ?, ?, ?)",
+              "INSERT INTO service_categories (id, shop_id, name, sort_order, selection_mode, is_required, note, note_public, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order, selection_mode = excluded.selection_mode, is_required = excluded.is_required, note = excluded.note, note_public = excluded.note_public, deleted_at = NULL",
             )
-            .bind(c.id, shop.id, c.name, idx),
+            .bind(
+              c.id,
+              shop.id,
+              c.name,
+              idx,
+              c.selection_mode,
+              c.is_required,
+              c.note,
+              c.note_public,
+            ),
         ),
-        db().prepare("DELETE FROM services WHERE shop_id = ?").bind(shop.id),
+        ...removedSvcIds.map((id) =>
+          db()
+            .prepare(
+              "UPDATE services SET deleted_at = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL",
+            )
+            .bind(nowTs, id, shop.id),
+        ),
         ...cleanedServices.map((s, idx) =>
           db()
             .prepare(
-              "INSERT INTO services (id, shop_id, category_id, name, duration_minutes, price, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              "INSERT INTO services (id, shop_id, category_id, name, duration_minutes, price, sort_order, pricing_mode, price_unit, max_quantity, duration_mode, note, note_public, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET category_id = excluded.category_id, name = excluded.name, duration_minutes = excluded.duration_minutes, price = excluded.price, sort_order = excluded.sort_order, pricing_mode = excluded.pricing_mode, price_unit = excluded.price_unit, max_quantity = excluded.max_quantity, duration_mode = excluded.duration_mode, note = excluded.note, note_public = excluded.note_public, deleted_at = NULL",
             )
             .bind(
               s.id,
@@ -974,9 +1190,20 @@ export async function POST(req: Request) {
               s.duration_minutes,
               s.price,
               idx,
+              s.pricing_mode,
+              s.price_unit,
+              s.max_quantity,
+              s.duration_mode,
+              s.note,
+              s.note_public,
             ),
         ),
-      ]);
+      ];
+
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < batchStmts.length; i += CHUNK_SIZE) {
+        await db().batch(batchStmts.slice(i, i + CHUNK_SIZE));
+      }
 
       return Response.json({ ok: true });
     }

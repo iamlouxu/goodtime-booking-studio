@@ -31,14 +31,26 @@ export function SlidingPillGroup<T extends string>({
 
   const measure = useCallback(() => {
     const btn = btnRefs.current.get(value);
-    if (!btn) return;
-    setIndicator({
-      left: btn.offsetLeft,
-      top: btn.offsetTop,
-      width: btn.offsetWidth,
-      height: btn.offsetHeight,
-      visible: true,
-    });
+    if (!btn || btn.offsetWidth === 0) return;
+    const nextLeft = btn.offsetLeft;
+    const nextTop = btn.offsetTop;
+    const nextWidth = btn.offsetWidth;
+    const nextHeight = btn.offsetHeight;
+    setIndicator((prev) =>
+      prev.visible &&
+      prev.left === nextLeft &&
+      prev.top === nextTop &&
+      prev.width === nextWidth &&
+      prev.height === nextHeight
+        ? prev
+        : {
+            left: nextLeft,
+            top: nextTop,
+            width: nextWidth,
+            height: nextHeight,
+            visible: true,
+          },
+    );
   }, [value]);
 
   useLayoutEffect(() => {

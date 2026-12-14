@@ -33,6 +33,7 @@ export const shops = sqliteTable("shops", {
   minAdvanceDays: integer("min_advance_days").default(0),
   showPrice: integer("show_price").default(1),
   showDuration: integer("show_duration").default(1),
+  categoryRules: text("category_rules"),
 });
 
 export const serviceCategories = sqliteTable("service_categories", {
@@ -42,6 +43,11 @@ export const serviceCategories = sqliteTable("service_categories", {
     .references(() => shops.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
+  selectionMode: text("selection_mode").notNull().default("single"),
+  isRequired: integer("is_required").notNull().default(0),
+  note: text("note"),
+  notePublic: integer("note_public").notNull().default(1),
+  deletedAt: integer("deleted_at"),
 });
 
 export const services = sqliteTable("services", {
@@ -54,6 +60,13 @@ export const services = sqliteTable("services", {
   durationMinutes: integer("duration_minutes").notNull(),
   price: integer("price"),
   sortOrder: integer("sort_order").notNull().default(0),
+  pricingMode: text("pricing_mode").notNull().default("fixed"),
+  priceUnit: text("price_unit"),
+  maxQuantity: integer("max_quantity").default(10),
+  durationMode: text("duration_mode").notNull().default("fixed"),
+  note: text("note"),
+  notePublic: integer("note_public").notNull().default(1),
+  deletedAt: integer("deleted_at"),
 });
 
 export const slots = sqliteTable(
