@@ -2285,15 +2285,6 @@ export async function POST(req: Request) {
         return fail("時段狀態已更新，請重新整理", 409);
       }
 
-      const dayStatus = await db()
-        .prepare(
-          "SELECT SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_cnt, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_cnt FROM slots WHERE shop_id = ? AND date = ? AND id != ? AND (blocked_by_slot_id IS NULL OR blocked_by_slot_id != ?)",
-        )
-        .bind(shop.id, target.date, slotId, slotId)
-        .first<{ open_cnt: number | null; closed_cnt: number | null }>();
-      const isDayFullClosed =
-        (dayStatus?.open_cnt || 0) === 0 && (dayStatus?.closed_cnt || 0) > 0;
-
       const openDays = parseOpenDays(shop.open_days);
       const baseOpenMins = timeToMinutes(shop.open_time || DEFAULT_OPEN_TIME);
       const baseCloseMins = timeToMinutes(shop.close_time || DEFAULT_CLOSE_TIME);
@@ -2320,15 +2311,7 @@ export async function POST(req: Request) {
         .all<{ id: string; time: string; manual?: number | null }>();
 
       const stmts = [];
-      if (isDayFullClosed) {
-        stmts.push(
-          db()
-            .prepare(
-              "UPDATE slots SET status = 'closed', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
-            )
-            .bind(nowTs, slotId, shop.id, from[0]),
-        );
-      } else if (!isSlotValidOpen(target.time, target.manual)) {
+      if (!isSlotValidOpen(target.time, target.manual)) {
         stmts.push(
           db()
             .prepare(
@@ -2347,15 +2330,7 @@ export async function POST(req: Request) {
       }
 
       for (const child of blockedChildren.results) {
-        if (isDayFullClosed) {
-          stmts.push(
-            db()
-              .prepare(
-                "UPDATE slots SET status = 'closed', blocked_by_slot_id = NULL, updated = ? WHERE id = ? AND shop_id = ?",
-              )
-              .bind(nowTs, child.id, shop.id),
-          );
-        } else if (!isSlotValidOpen(child.time, child.manual)) {
+        if (!isSlotValidOpen(child.time, child.manual)) {
           stmts.push(
             db()
               .prepare("DELETE FROM slots WHERE id = ? AND shop_id = ?")
