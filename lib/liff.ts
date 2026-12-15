@@ -4,6 +4,13 @@ export interface LiffClient {
   init: (config: { liffId: string }) => Promise<void>;
   isInClient: () => boolean;
   isLoggedIn: () => boolean;
+  getContext?: () => { type?: string } | null;
+  permission?: {
+    query: (
+      permission: string,
+    ) => Promise<{ state: 'granted' | 'prompt' | 'unavailable' }>;
+    requestAll: () => Promise<void>;
+  };
   sendMessages: (
     messages: Array<{ type: 'text'; text: string }>,
   ) => Promise<void>;
@@ -48,7 +55,14 @@ export function loadLiffSdk(): Promise<LiffClient | null> {
       existing.addEventListener('load', () => resolve(window.liff ?? null), {
         once: true,
       });
-      existing.addEventListener('error', () => resolve(null), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          sdkLoadPromise = null;
+          resolve(null);
+        },
+        { once: true },
+      );
       return;
     }
 
@@ -56,7 +70,10 @@ export function loadLiffSdk(): Promise<LiffClient | null> {
     script.src = LIFF_SDK_URL;
     script.async = true;
     script.onload = () => resolve(window.liff ?? null);
-    script.onerror = () => resolve(null);
+    script.onerror = () => {
+      sdkLoadPromise = null;
+      resolve(null);
+    };
     document.head.appendChild(script);
   });
 
@@ -77,12 +94,14 @@ export function initLiff(
   const promise = (async () => {
     const liff = await loadLiffSdk();
     if (!liff) {
+      initPromises.delete(trimmed);
       return { liff: null, error: '無法載入 LINE LIFF SDK' };
     }
     try {
       await liff.init({ liffId: trimmed });
       return { liff };
     } catch (e: unknown) {
+      initPromises.delete(trimmed);
       const msg = e instanceof Error ? e.message : String(e || 'LIFF 初始化失敗');
       return { liff: null, error: msg };
     }
@@ -141,6 +160,30 @@ export async function sendLiffBookingMessage(
   const inClient = liff.isInClient();
   if (!inClient) {
     return { ok: false, inClient: false, error: '目前非 LINE 內建瀏覽器環境' };
+  }
+  const ctxType = liff.getContext?.()?.type;
+  if (ctxType === 'none' || ctxType === 'external') {
+    return {
+      ok: false,
+      inClient: true,
+      error: `目前非由 LINE 聊天室開啟（context: ${ctxType}）`,
+    };
+  }
+  try {
+    if (liff.permission?.query) {
+      const perm = await liff.permission.query('chat_message.write');
+      if (perm.state === 'prompt' && liff.permission.requestAll) {
+        await liff.permission.requestAll();
+      } else if (perm.state === 'unavailable') {
+        return {
+          ok: false,
+          inClient: true,
+          error: '尚未開啟 chat_message.write 權限',
+        };
+      }
+    }
+  } catch {
+    // Some older LINE clients may not support liff.permission; proceed to sendMessages
   }
   try {
     await liff.sendMessages([{ type: 'text', text }]);
