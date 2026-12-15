@@ -45,6 +45,7 @@ import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
 import { StudioNav } from '@/components/studio-nav';
+import { ConfirmModal } from '@/components/confirm-modal';
 import {
   UnsavedChangesModal,
   type UnsavedGuardEntry,
@@ -688,6 +689,9 @@ function Calendar({
   serviceDuration = 0,
   slotInterval = 15,
   minBookableDate,
+  rangeMode = false,
+  rangeStart = null,
+  rangeEnd = null,
 }: {
   month: string;
   slots: Slot[];
@@ -697,11 +701,20 @@ function Calendar({
   serviceDuration?: number;
   slotInterval?: number;
   minBookableDate?: string;
+  rangeMode?: boolean;
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
 }) {
   const now = twNow();
   const today = dateNow();
   return (
-    <div className={'calendar ' + (customer ? 'customer-calendar' : '')}>
+    <div
+      className={
+        'calendar ' +
+        (customer ? 'customer-calendar ' : '') +
+        (rangeMode ? 'is-range-mode' : '')
+      }
+    >
       <div className="weekdays">
         {weekdays.map((d) => (
           <span key={d}>週{d}</span>
@@ -753,18 +766,40 @@ function Calendar({
               })),
             ];
 
+            const isRangeStart = Boolean(
+              rangeMode && rangeStart && d === rangeStart,
+            );
+            const isRangeEnd = Boolean(rangeMode && rangeEnd && d === rangeEnd);
+            const isInRange = Boolean(
+              rangeMode &&
+                rangeStart &&
+                rangeEnd &&
+                d >= rangeStart &&
+                d <= rangeEnd,
+            );
+            const isRangeDisabled = Boolean(rangeMode && d < today);
+
             return (
               <button
                 type="button"
                 key={d}
-                className={`day ${d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}`}
+                disabled={isRangeDisabled}
+                className={`day ${!rangeMode && d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''} ${isInRange ? 'is-in-range' : ''} ${isRangeStart ? 'is-range-start' : ''} ${isRangeEnd ? 'is-range-end' : ''}`}
                 onClick={() => onSelect(d)}
                 aria-label={`${d}，${bookedList.length} 筆已預約`}
-                aria-pressed={d === selected}
+                aria-pressed={rangeMode ? isInRange || isRangeStart : d === selected}
               >
                 <span className="day-number">
                   <b>{Number(d.slice(8))}</b>
-                  {d === today && <i>今天</i>}
+                  {isRangeStart && isRangeEnd ? (
+                    <i className="range-tag">起迄</i>
+                  ) : isRangeStart ? (
+                    <i className="range-tag">起</i>
+                  ) : isRangeEnd ? (
+                    <i className="range-tag">迄</i>
+                  ) : (
+                    d === today && <i>今天</i>
+                  )}
                 </span>
                 <div className="day-slots">
                   {allForDay.length === 0 ? (
@@ -1986,43 +2021,36 @@ function DayScheduleContent({
                     <div className="day-range-card" key={r.id}>
                       <div className="day-range-field">
                         <span>開始時間</span>
-                        <div className="day-time-select-wrap">
-                          <select
-                            aria-label="開始時間"
-                            value={r.start}
-                            disabled={isPastDate || busy}
-                            onChange={(e) => {
-                              const nextStart = Number(e.target.value);
-                              setRanges((prev) =>
-                                prev.map((item) =>
-                                  item.id === r.id
-                                    ? {
-                                        ...item,
-                                        start: nextStart,
-                                        end:
-                                          item.end <= nextStart
-                                            ? Math.min(
-                                                baseEnd,
-                                                nextStart + safeInterval,
-                                              )
-                                            : item.end,
-                                      }
-                                    : item,
-                                ),
-                              );
-                            }}
-                          >
-                            {startChoices.map((m) => (
-                              <option key={m} value={m}>
-                                {minutesToTime(m)}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown
-                            size={14}
-                            className="day-time-select-ico"
-                          />
-                        </div>
+                        <RevealSelect
+                          compact
+                          className="day-time-reveal-select"
+                          ariaLabel="開始時間"
+                          value={r.start}
+                          disabled={isPastDate || busy}
+                          options={startChoices.map((m) => ({
+                            value: m,
+                            label: minutesToTime(m),
+                          }))}
+                          onChange={(nextStart) => {
+                            setRanges((prev) =>
+                              prev.map((item) =>
+                                item.id === r.id
+                                  ? {
+                                      ...item,
+                                      start: nextStart,
+                                      end:
+                                        item.end <= nextStart
+                                          ? Math.min(
+                                              baseEnd,
+                                              nextStart + safeInterval,
+                                            )
+                                          : item.end,
+                                    }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
                       </div>
 
                       <span className="day-range-dash" aria-hidden="true">
@@ -2031,33 +2059,26 @@ function DayScheduleContent({
 
                       <div className="day-range-field">
                         <span>結束時間</span>
-                        <div className="day-time-select-wrap">
-                          <select
-                            aria-label="結束時間"
-                            value={r.end}
-                            disabled={isPastDate || busy}
-                            onChange={(e) => {
-                              const nextEnd = Number(e.target.value);
-                              setRanges((prev) =>
-                                prev.map((item) =>
-                                  item.id === r.id
-                                    ? { ...item, end: nextEnd }
-                                    : item,
-                                ),
-                              );
-                            }}
-                          >
-                            {endChoices.map((m) => (
-                              <option key={m} value={m}>
-                                {m >= 24 * 60 ? '24:00' : minutesToTime(m)}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown
-                            size={14}
-                            className="day-time-select-ico"
-                          />
-                        </div>
+                        <RevealSelect
+                          compact
+                          className="day-time-reveal-select"
+                          ariaLabel="結束時間"
+                          value={r.end}
+                          disabled={isPastDate || busy}
+                          options={endChoices.map((m) => ({
+                            value: m,
+                            label: m >= 24 * 60 ? '24:00' : minutesToTime(m),
+                          }))}
+                          onChange={(nextEnd) => {
+                            setRanges((prev) =>
+                              prev.map((item) =>
+                                item.id === r.id
+                                  ? { ...item, end: nextEnd }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
                       </div>
 
                       <button
@@ -2405,6 +2426,383 @@ function DayScheduleContent({
   );
 }
 
+function countInclusiveDays(startDate: string, endDate: string): number {
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const diff =
+    new Date(ey, em - 1, ed).getTime() - new Date(sy, sm - 1, sd).getTime();
+  return Math.round(diff / 86400000) + 1;
+}
+
+function DateRangeSchedulePanel({
+  rangeStart,
+  rangeEnd,
+  openTime,
+  closeTime,
+  slotInterval,
+  busy,
+  onClearRange,
+  onExitRangeMode,
+  onApplyRange,
+}: {
+  rangeStart: string | null;
+  rangeEnd: string | null;
+  openTime: string;
+  closeTime: string;
+  slotInterval: number;
+  busy: boolean;
+  onClearRange: () => void;
+  onExitRangeMode: () => void;
+  onApplyRange: (payload: {
+    startDate: string;
+    endDate: string;
+    mode: 'open_all' | 'custom' | 'closed_all';
+    ranges: { start: string; end: string }[];
+  }) => Promise<boolean>;
+}) {
+  const safeInterval = slotInterval > 0 ? slotInterval : 15;
+  const baseStart = timeToMinutes(openTime || '09:00');
+  const baseEnd = Math.max(
+    baseStart + safeInterval,
+    timeToMinutes(closeTime || '17:00'),
+  );
+  const totalSpan = Math.max(safeInterval, baseEnd - baseStart);
+
+  const [mode, setMode] = useState<'open_all' | 'custom' | 'closed_all'>(
+    'custom',
+  );
+  const [ranges, setRanges] = useState<DayRange[]>(() => [
+    { id: 'rr-0', start: baseStart, end: baseEnd },
+  ]);
+
+  const timeOptions: number[] = [];
+  for (let m = baseStart; m <= baseEnd; m += safeInterval) {
+    timeOptions.push(m);
+  }
+  if (timeOptions[timeOptions.length - 1] !== baseEnd) {
+    timeOptions.push(baseEnd);
+  }
+
+  const effectiveOpenIntervals: Array<[number, number]> =
+    mode === 'open_all'
+      ? [[baseStart, baseEnd]]
+      : mode === 'closed_all'
+        ? []
+        : mergeMinuteIntervals(
+            ranges.map((r) => [
+              Math.max(baseStart, r.start),
+              Math.min(baseEnd, r.end),
+            ]),
+          );
+
+  const effectiveRestIntervals = computeComplementIntervals(
+    baseStart,
+    baseEnd,
+    effectiveOpenIntervals,
+  );
+
+  const timelineSegments = [
+    ...effectiveOpenIntervals.map(([s, e]) => ({
+      kind: 'open' as const,
+      start: s,
+      end: e,
+    })),
+    ...effectiveRestIntervals.map(([s, e]) => ({
+      kind: 'rest' as const,
+      start: s,
+      end: e,
+    })),
+  ].sort((a, b) => a.start - b.start);
+
+  const ticks = buildTimelineTicks(baseStart, baseEnd);
+  const hasFullRange = Boolean(rangeStart && rangeEnd);
+  const dayCount =
+    rangeStart && rangeEnd ? countInclusiveDays(rangeStart, rangeEnd) : 0;
+
+  function addCustomRange() {
+    if (ranges.length >= 6) return;
+    const restGaps = computeComplementIntervals(
+      baseStart,
+      baseEnd,
+      ranges.map((r) => [r.start, r.end]),
+    );
+    const bestGap = restGaps.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0];
+    const nextStart = bestGap ? bestGap[0] : baseStart;
+    const nextEnd = bestGap ? bestGap[1] : baseEnd;
+    setRanges((prev) => [
+      ...prev,
+      {
+        id: `rr-${Date.now()}-${prev.length}`,
+        start: nextStart,
+        end: Math.max(nextStart + safeInterval, nextEnd),
+      },
+    ]);
+  }
+
+  return (
+    <div className="day-schedule-panel range-schedule-panel">
+      <div className="day-panel-date-head">
+        <span className="range-panel-eyebrow">批量設定日期區間</span>
+        {hasFullRange && rangeStart && rangeEnd ? (
+          <>
+            <h2>
+              {rangeStart.slice(5).replace('-', '/')} —{' '}
+              {rangeEnd.slice(5).replace('-', '/')}
+            </h2>
+            <span className="day-panel-weekday">共 {dayCount} 天</span>
+          </>
+        ) : (
+          <>
+            <h2>
+              {rangeStart
+                ? `起點 ${rangeStart.slice(5).replace('-', '/')}`
+                : '尚未選擇日期'}
+            </h2>
+            <span className="day-panel-weekday">
+              {rangeStart
+                ? '請在月曆點選結束日期'
+                : '請在月曆依序點選起點與終點'}
+            </span>
+          </>
+        )}
+      </div>
+
+      <div className="day-adjust-wrap">
+        <div className="day-hours-banner">
+          <span className="day-hours-banner-label">預設營業時間</span>
+          <strong className="day-hours-banner-val">
+            {openTime} — {closeTime}
+          </strong>
+        </div>
+
+        <SlidingPillGroup
+          className="day-mode-tabs"
+          value={mode}
+          onChange={(nextMode) => {
+            setMode(nextMode);
+            if (nextMode === 'custom' && ranges.length === 0) {
+              setRanges([
+                { id: `rr-${Date.now()}`, start: baseStart, end: baseEnd },
+              ]);
+            }
+          }}
+          items={[
+            { key: 'open_all', content: '整天開放' },
+            { key: 'custom', content: '自訂時段' },
+            { key: 'closed_all', content: '整天休息' },
+          ]}
+        />
+
+        {mode === 'custom' && (
+          <div className="day-custom-section">
+            <h3 className="day-section-title">區間內每日開放時段</h3>
+            <div className="day-range-list">
+              {ranges.map((r) => {
+                const startChoices = timeOptions.filter((m) => m < baseEnd);
+                const endChoices = timeOptions.filter((m) => m > r.start);
+                return (
+                  <div className="day-range-card" key={r.id}>
+                    <div className="day-range-field">
+                      <span>開始時間</span>
+                      <RevealSelect
+                        compact
+                        className="day-time-reveal-select"
+                        ariaLabel="開始時間"
+                        value={r.start}
+                        disabled={busy}
+                        options={startChoices.map((m) => ({
+                          value: m,
+                          label: minutesToTime(m),
+                        }))}
+                        onChange={(nextStart) => {
+                          setRanges((prev) =>
+                            prev.map((item) =>
+                              item.id === r.id
+                                ? {
+                                    ...item,
+                                    start: nextStart,
+                                    end:
+                                      item.end <= nextStart
+                                        ? Math.min(
+                                            baseEnd,
+                                            nextStart + safeInterval,
+                                          )
+                                        : item.end,
+                                  }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+
+                    <span className="day-range-dash" aria-hidden="true">
+                      —
+                    </span>
+
+                    <div className="day-range-field">
+                      <span>結束時間</span>
+                      <RevealSelect
+                        compact
+                        className="day-time-reveal-select"
+                        ariaLabel="結束時間"
+                        value={r.end}
+                        disabled={busy}
+                        options={endChoices.map((m) => ({
+                          value: m,
+                          label: m >= 24 * 60 ? '24:00' : minutesToTime(m),
+                        }))}
+                        onChange={(nextEnd) => {
+                          setRanges((prev) =>
+                            prev.map((item) =>
+                              item.id === r.id
+                                ? { ...item, end: nextEnd }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="day-range-del"
+                      aria-label="刪除此時段"
+                      disabled={ranges.length <= 1 || busy}
+                      onClick={() =>
+                        setRanges((prev) =>
+                          prev.filter((item) => item.id !== r.id),
+                        )
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="day-add-range-pill"
+              disabled={ranges.length >= 6 || busy}
+              onClick={addCustomRange}
+            >
+              <Plus size={15} />
+              新增時段
+            </button>
+
+            <p className="day-custom-hint">未設定的時段將自動關閉預約。</p>
+          </div>
+        )}
+
+        <div className="day-preview-section">
+          <h3 className="day-section-title">調整結果預覽</h3>
+          <div
+            className="day-timeline-bar"
+            role="img"
+            aria-label="區間每日開放與休息時段預覽長條圖"
+          >
+            {timelineSegments.map((seg, idx) => (
+              <span
+                key={`${seg.kind}-${idx}`}
+                className={`day-timeline-seg day-timeline-seg--${seg.kind}`}
+                style={{
+                  width: `${((seg.end - seg.start) / totalSpan) * 100}%`,
+                }}
+              />
+            ))}
+          </div>
+          <div className="day-timeline-ticks">
+            {ticks.map((tick, idx) => (
+              <span key={`${tick}-${idx}`}>{tick}</span>
+            ))}
+          </div>
+
+          <div className="day-preview-legend">
+            <div className="day-legend-row">
+              <span className="day-legend-label">
+                <i className="day-legend-dot day-legend-dot--open" />
+                開放時段
+              </span>
+              <strong className="day-legend-val day-legend-val--open">
+                {effectiveOpenIntervals.length
+                  ? effectiveOpenIntervals
+                      .map(([s, e]) => formatMinuteRange(s, e))
+                      .join('、')
+                  : '無'}
+              </strong>
+            </div>
+            <div className="day-legend-row">
+              <span className="day-legend-label">
+                <i className="day-legend-dot day-legend-dot--rest" />
+                休息時段
+              </span>
+              <strong className="day-legend-val day-legend-val--rest">
+                {effectiveRestIntervals.length
+                  ? effectiveRestIntervals
+                      .map(([s, e]) => formatMinuteRange(s, e))
+                      .join('、')
+                  : '無'}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <p className="range-safety-note">
+          若區間內已有客人的預約，系統會自動保留，不會取消或覆蓋。
+        </p>
+
+        <div className="range-panel-actions">
+          <button
+            type="button"
+            className="btn primary day-save-btn"
+            disabled={busy || !hasFullRange}
+            onClick={() => {
+              if (!rangeStart || !rangeEnd) return;
+              void onApplyRange({
+                startDate: rangeStart,
+                endDate: rangeEnd,
+                mode,
+                ranges: effectiveOpenIntervals.map(([s, e]) => ({
+                  start: minutesToTime(s),
+                  end: e >= 24 * 60 ? '23:59' : minutesToTime(e),
+                })),
+              });
+            }}
+          >
+            {busy
+              ? '套用中…'
+              : hasFullRange
+                ? `套用至 ${dayCount} 天`
+                : '請先在月曆選取區間'}
+          </button>
+          <div className="range-panel-sub-actions">
+            {rangeStart && (
+              <button
+                type="button"
+                className="text-btn"
+                disabled={busy}
+                onClick={onClearRange}
+              >
+                重選日期
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-btn"
+              disabled={busy}
+              onClick={onExitRangeMode}
+            >
+              結束區間設定
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Studio({
   signedIn,
   shopId,
@@ -2502,6 +2900,45 @@ export default function Studio({
     name: string;
     phone: string;
   } | null>(null);
+  const [pendingCancelSlotId, setPendingCancelSlotId] = useState<
+    string | null
+  >(null);
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeStart, setRangeStart] = useState<string | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<string | null>(null);
+  const [mobileRangeSheetOpen, setMobileRangeSheetOpen] = useState(false);
+
+  const exitRangeMode = useCallback(() => {
+    setRangeMode(false);
+    setRangeStart(null);
+    setRangeEnd(null);
+    setMobileRangeSheetOpen(false);
+  }, []);
+
+  const handleRangePickDate = useCallback(
+    (d: string) => {
+      const todayStrLocal = dateNow();
+      if (d < todayStrLocal) {
+        setToast('已過去的日期無法調整');
+        return;
+      }
+      if (!rangeStart || (rangeStart && rangeEnd)) {
+        setRangeStart(d);
+        setRangeEnd(null);
+        return;
+      }
+      const s = d < rangeStart ? d : rangeStart;
+      const e = d < rangeStart ? rangeStart : d;
+      const count = countInclusiveDays(s, e);
+      if (count > 31) {
+        setToast('單次批量設定最多 31 天，請縮短日期區間');
+        return;
+      }
+      setRangeStart(s);
+      setRangeEnd(e);
+    },
+    [rangeStart, rangeEnd, setToast],
+  );
 
   const registerUnsavedGuard = useCallback(
     (key: string, entry: UnsavedGuardEntry | null) => {
@@ -3569,6 +4006,25 @@ export default function Studio({
                     <div className="toolbar-end">
                       <button
                         type="button"
+                        className={`btn range-mode-btn ${rangeMode ? 'is-active' : ''}`}
+                        disabled={busy}
+                        onClick={() => {
+                          if (rangeMode) {
+                            exitRangeMode();
+                          } else {
+                            guardLeave(() => {
+                              setOwnerDaySheetOpen(false);
+                              setRangeMode(true);
+                              setRangeStart(null);
+                              setRangeEnd(null);
+                            }, ['day-schedule-desktop', 'day-schedule-mobile']);
+                          }
+                        }}
+                      >
+                        {rangeMode ? '結束區間設定' : '設定日期區間'}
+                      </button>
+                      <button
+                        type="button"
                         className="btn primary apply-hours-btn"
                         disabled={busy}
                         onClick={() =>
@@ -3582,12 +4038,51 @@ export default function Studio({
                       </button>
                     </div>
                   </div>
+                  {rangeMode && (
+                    <div className="calendar-range-banner">
+                      <span>
+                        {!rangeStart
+                          ? '請在月曆點選「開始日期」'
+                          : !rangeEnd
+                            ? `已選起點 ${formatShortMonthDay(rangeStart)}，請再點選「結束日期」（可切換月份跨月選取）`
+                            : `已選區間 ${formatShortMonthDay(rangeStart)} ～ ${formatShortMonthDay(rangeEnd)}（共 ${countInclusiveDays(rangeStart, rangeEnd)} 天）`}
+                      </span>
+                      <div className="calendar-range-banner-actions">
+                        {rangeStart && (
+                          <button
+                            type="button"
+                            className="text-btn"
+                            onClick={() => {
+                              setRangeStart(null);
+                              setRangeEnd(null);
+                            }}
+                          >
+                            重選
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-btn"
+                          onClick={exitRangeMode}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <Calendar
                     month={month}
                     slots={slots}
                     selected={selected}
                     slotInterval={slotInterval}
+                    rangeMode={rangeMode}
+                    rangeStart={rangeStart}
+                    rangeEnd={rangeEnd}
                     onSelect={(d) => {
+                      if (rangeMode) {
+                        handleRangePickDate(d);
+                        return;
+                      }
                       const openSelected = () => {
                         setSelected(d);
                         if (
@@ -3610,7 +4105,38 @@ export default function Studio({
                 </section>
 
                 <aside className="card day-panel">
-                  <DayScheduleContent
+                  {rangeMode ? (
+                    <DateRangeSchedulePanel
+                      rangeStart={rangeStart}
+                      rangeEnd={rangeEnd}
+                      openTime={shop.open_time || '09:00'}
+                      closeTime={shop.close_time || '17:00'}
+                      slotInterval={slotInterval}
+                      busy={busy}
+                      onClearRange={() => {
+                        setRangeStart(null);
+                        setRangeEnd(null);
+                      }}
+                      onExitRangeMode={exitRangeMode}
+                      onApplyRange={async (payload) => {
+                        const cnt = countInclusiveDays(
+                          payload.startDate,
+                          payload.endDate,
+                        );
+                        try {
+                          await act(
+                            { action: 'set_date_range_schedule', ...payload },
+                            `已批量更新 ${cnt} 天的開放時段`,
+                          );
+                          exitRangeMode();
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
+                    />
+                  ) : (
+                    <DayScheduleContent
                     selected={selected}
                     selectedSlots={selectedSlots}
                     categories={categories}
@@ -3664,21 +4190,87 @@ export default function Studio({
                       }
                     }}
                     onCancelBooking={(slotId) => {
-                      if (
-                        !confirm(
-                          '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
-                        )
-                      ) {
-                        return;
-                      }
-                      void act(
-                        { action: 'cancel', slotId },
-                        actionMessages.cancel || '已取消預約',
-                      );
+                      setPendingCancelSlotId(slotId);
                     }}
                   />
+                  )}
                 </aside>
               </div>
+              {rangeMode && rangeStart && rangeEnd && !mobileRangeSheetOpen && (
+                <div className="mobile-range-floating-bar">
+                  <div className="mobile-range-floating-copy">
+                    <strong>
+                      {formatShortMonthDay(rangeStart)} ～{' '}
+                      {formatShortMonthDay(rangeEnd)}
+                    </strong>
+                    <span>共 {countInclusiveDays(rangeStart, rangeEnd)} 天</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary mobile-range-floating-btn"
+                    onClick={() => setMobileRangeSheetOpen(true)}
+                  >
+                    設定時段
+                  </button>
+                </div>
+              )}
+              {rangeMode && mobileRangeSheetOpen && (
+                <div
+                  className="bottom-sheet-backdrop owner-day-sheet"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setMobileRangeSheetOpen(false);
+                    }
+                  }}
+                >
+                  <div
+                    className="bottom-sheet"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="批量設定日期區間"
+                  >
+                    <div className="bottom-sheet-handle" />
+                    <button
+                      type="button"
+                      className="icon-btn owner-sheet-close"
+                      aria-label="關閉"
+                      onClick={() => setMobileRangeSheetOpen(false)}
+                    >
+                      <X size={18} />
+                    </button>
+                    <DateRangeSchedulePanel
+                      rangeStart={rangeStart}
+                      rangeEnd={rangeEnd}
+                      openTime={shop.open_time || '09:00'}
+                      closeTime={shop.close_time || '17:00'}
+                      slotInterval={slotInterval}
+                      busy={busy}
+                      onClearRange={() => {
+                        setRangeStart(null);
+                        setRangeEnd(null);
+                        setMobileRangeSheetOpen(false);
+                      }}
+                      onExitRangeMode={exitRangeMode}
+                      onApplyRange={async (payload) => {
+                        const cnt = countInclusiveDays(
+                          payload.startDate,
+                          payload.endDate,
+                        );
+                        try {
+                          await act(
+                            { action: 'set_date_range_schedule', ...payload },
+                            `已批量更新 ${cnt} 天的開放時段`,
+                          );
+                          exitRangeMode();
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
               {ownerDaySheetOpen && (
                 <div
                   className="bottom-sheet-backdrop owner-day-sheet"
@@ -3767,17 +4359,7 @@ export default function Studio({
                         }
                       }}
                       onCancelBooking={(slotId) => {
-                        if (
-                          !confirm(
-                            '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
-                          )
-                        ) {
-                          return;
-                        }
-                        void act(
-                          { action: 'cancel', slotId },
-                          actionMessages.cancel || '已取消預約',
-                        );
+                        setPendingCancelSlotId(slotId);
                       }}
                     />
                   </div>
@@ -3872,6 +4454,9 @@ export default function Studio({
                                     busy={busy}
                                     act={act}
                                     onConfirmed={openConfirmMessageModal}
+                                    onRequestCancel={(slotId) =>
+                                      setPendingCancelSlotId(slotId)
+                                    }
                                   />
                                 </div>
                               ))}
@@ -3947,6 +4532,7 @@ export default function Studio({
                 shop={shop}
                 busy={busy}
                 onRegisterGuard={guardRegistrars.profile}
+                onNotify={setToast}
                 onSave={async (name, avatar) => {
                   if (!name.trim()) {
                     setToast('請填寫工作室名稱');
@@ -4125,6 +4711,25 @@ export default function Studio({
         </Modal>
       )}
 
+      <ConfirmModal
+        open={Boolean(pendingCancelSlotId)}
+        title="確定取消這筆已確認預約？"
+        description="取消後將重新開放該時段，請記得另行通知客人。"
+        confirmLabel="確認取消"
+        cancelLabel="先保留"
+        tone="danger"
+        onCancel={() => setPendingCancelSlotId(null)}
+        onConfirm={() => {
+          const targetId = pendingCancelSlotId;
+          setPendingCancelSlotId(null);
+          if (!targetId) return;
+          void act(
+            { action: 'cancel', slotId: targetId },
+            actionMessages.cancel || '已取消預約',
+          );
+        }}
+      />
+
       <UnsavedChangesModal
         open={unsavedModalOpen}
         saving={unsavedSaving}
@@ -4143,11 +4748,13 @@ function StudioProfileCard({
   busy,
   onSave,
   onRegisterGuard,
+  onNotify,
 }: {
   shop: Shop;
   busy: boolean;
   onSave: (name: string, avatar: string | null) => Promise<boolean | void>;
   onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
+  onNotify?: (msg: string) => void;
 }) {
   const [name, setName] = useState(shop.name);
   const [avatar, setAvatar] = useState<string | null>(shop.avatar || null);
@@ -4221,7 +4828,7 @@ function StudioProfileCard({
                       const compressed = await compressAvatarImage(file);
                       setAvatar(compressed);
                     } catch {
-                      alert('圖片處理失敗，請換一張圖片再試');
+                      onNotify?.('圖片處理失敗，請換一張圖片再試');
                     } finally {
                       setCompressing(false);
                     }
@@ -4810,20 +5417,20 @@ function SlotRow({
   busy,
   act,
   onConfirmed,
+  onRequestCancel,
 }: {
   slot: Slot;
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
   onConfirmed?: (slot: Slot) => void;
+  onRequestCancel?: (slotId: string) => void;
 }) {
   const bookedSummary = formatBookedSlotSummary(s, services);
 
   async function go(action: string) {
-    if (
-      action === 'cancel' &&
-      !confirm('確定取消這筆已確認預約並重新開放時段？請另行通知客人。')
-    ) {
+    if (action === 'cancel' && onRequestCancel) {
+      onRequestCancel(s.id);
       return;
     }
     try {
