@@ -52,6 +52,7 @@ import {
 import {
   ServicesSettingsCard,
   parseCategoryRules,
+  type CategoryRule,
   type StudioCategoryRecord,
   type StudioServiceRecord,
 } from '@/components/services-settings-card';
@@ -1541,22 +1542,43 @@ function buildTimelineTicks(baseStart: number, baseEnd: number): string[] {
 function DayScheduleContent({
   selected,
   selectedSlots,
+  categories,
   services,
+  categoryRules,
   openTime,
   closeTime,
   slotInterval,
   busy,
+  rebookDraft,
+  onClearRebookDraft,
+  onStartRebook,
+  onCopyConfirmMessage,
+  onOwnerBook,
   onSaveSchedule,
   onCancelBooking,
   onRegisterGuard,
 }: {
   selected: string;
   selectedSlots: Slot[];
+  categories: ServiceCategory[];
   services: ServiceItem[];
+  categoryRules: CategoryRule[];
   openTime: string;
   closeTime: string;
   slotInterval: number;
   busy: boolean;
+  rebookDraft: { name: string; phone: string } | null;
+  onClearRebookDraft: () => void;
+  onStartRebook: (draft: { name: string; phone: string }) => void;
+  onCopyConfirmMessage: (slot: Slot) => void;
+  onOwnerBook: (payload: {
+    date: string;
+    time: string;
+    name: string;
+    phone: string;
+    note: string;
+    selectedServices: { id: string; quantity: number }[];
+  }) => Promise<boolean>;
   onSaveSchedule: (payload: {
     mode: 'open_all' | 'custom' | 'closed_all';
     ranges: { start: string; end: string }[];
@@ -1645,6 +1667,16 @@ function DayScheduleContent({
 
   const syncKey = `${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${openTime}:${closeTime}:${safeInterval}`;
   const [panelTab, setPanelTab] = useState<'schedule' | 'bookings'>('schedule');
+  const [bookingMode, setBookingMode] = useState(false);
+  const [bookSelection, setBookSelection] = useState<Record<string, number>>(
+    {},
+  );
+  const [bookTime, setBookTime] = useState('');
+  const [bookName, setBookName] = useState('');
+  const [bookPhone, setBookPhone] = useState('');
+  const [bookNote, setBookNote] = useState('');
+  const [bookError, setBookError] = useState('');
+  const [lastSelectedDate, setLastSelectedDate] = useState(selected);
   const [lastSyncKey, setLastSyncKey] = useState(syncKey);
   const [mode, setMode] = useState<'open_all' | 'custom' | 'closed_all'>(
     () => deriveInitialState().mode,
@@ -1653,11 +1685,127 @@ function DayScheduleContent({
     () => deriveInitialState().ranges,
   );
 
+  if (selected !== lastSelectedDate) {
+    setLastSelectedDate(selected);
+    setBookingMode(false);
+    setBookTime('');
+    setBookError('');
+    if (rebookDraft) {
+      setPanelTab('bookings');
+    }
+  }
+
   if (syncKey !== lastSyncKey) {
     const next = deriveInitialState();
     setLastSyncKey(syncKey);
     setMode(next.mode);
     setRanges(next.ranges);
+  }
+
+  const bookEval = useMemo(
+    () =>
+      evaluateCustomerSelection(
+        bookSelection,
+        categories,
+        services,
+        categoryRules,
+      ),
+    [bookSelection, categories, services, categoryRules],
+  );
+
+  const neededBookDuration =
+    services.length > 0
+      ? Math.max(safeInterval, bookEval.totalDuration)
+      : safeInterval;
+
+  const ownerTimeOptions = useMemo(() => {
+    if (isPastDate) return [];
+    const statusByTime = new Map<string, string>();
+    for (const s of selectedSlots) {
+      statusByTime.set(s.time, s.status);
+    }
+    const opts: { time: string; isOpen: boolean }[] = [];
+    const lastStart = Math.min(24 * 60 - neededBookDuration, baseEnd - safeInterval);
+    for (let m = baseStart; m <= lastStart; m += safeInterval) {
+      if (m + neededBookDuration > 24 * 60) continue;
+      let hasConflict = false;
+      let allOpen = true;
+      for (let step = m; step < m + neededBookDuration; step += safeInterval) {
+        const st = statusByTime.get(minutesToTime(step));
+        if (st === 'booked' || st === 'pending' || st === 'blocked') {
+          hasConflict = true;
+          break;
+        }
+        if (st !== 'open') {
+          allOpen = false;
+        }
+      }
+      if (!hasConflict) {
+        opts.push({ time: minutesToTime(m), isOpen: allOpen });
+      }
+    }
+    return opts;
+  }, [isPastDate, selectedSlots, neededBookDuration, baseStart, baseEnd, safeInterval]);
+
+  const canPickBookTime =
+    services.length === 0 || bookEval.canProceed;
+  const effectiveBookTime = ownerTimeOptions.some((o) => o.time === bookTime)
+    ? bookTime
+    : '';
+  const hasUnopenedOptions = ownerTimeOptions.some((o) => !o.isOpen);
+
+  function openOwnerBookingForm() {
+    setBookError('');
+    setBookTime('');
+    if (rebookDraft) {
+      setBookName(rebookDraft.name);
+      setBookPhone(rebookDraft.phone);
+    } else {
+      setBookName('');
+      setBookPhone('');
+    }
+    setBookNote('');
+    setBookingMode(true);
+  }
+
+  async function submitOwnerBooking(e: React.FormEvent) {
+    e.preventDefault();
+    setBookError('');
+    if (services.length > 0 && !bookEval.canProceed) {
+      setBookError(bookEval.missingMessage || '請先選擇預約項目');
+      return;
+    }
+    if (!effectiveBookTime) {
+      setBookError('請選擇預約時間');
+      return;
+    }
+    const trimmedName = bookName.trim();
+    if (!trimmedName) {
+      setBookError('請填寫客人姓名');
+      return;
+    }
+    const selectedList = Object.entries(bookSelection)
+      .filter(([, qty]) => qty > 0)
+      .map(([id, quantity]) => ({ id, quantity }));
+
+    const ok = await onOwnerBook({
+      date: selected,
+      time: effectiveBookTime,
+      name: trimmedName,
+      phone: bookPhone.trim(),
+      note: bookNote.trim(),
+      selectedServices: selectedList,
+    });
+    if (ok) {
+      setBookSelection({});
+      setBookTime('');
+      setBookName('');
+      setBookPhone('');
+      setBookNote('');
+      setBookError('');
+      setBookingMode(false);
+      onClearRebookDraft();
+    }
   }
 
   const timeOptions: number[] = [];
@@ -2018,43 +2166,239 @@ function DayScheduleContent({
             {busy ? '儲存中…' : '確認並儲存'}
           </button>
         </div>
-      ) : bookedSlots.length > 0 ? (
-        <div className="day-booked-list">
-          {bookedSlots.map((s) => {
-            const bookedSummary = formatBookedSlotSummary(s, services);
-            return (
-              <div className="day-booked-card" key={s.id}>
-                <div className="day-booked-head">
-                  <strong>{s.time}</strong>
-                  <button
-                    type="button"
-                    className="text-btn"
-                    disabled={busy}
-                    onClick={() => onCancelBooking(s.id)}
-                  >
-                    取消預約
-                  </button>
-                </div>
-                <div className="day-booked-meta">
-                  <b>{s.customer || '貴賓'}</b>
-                  {s.phone && <span>{s.phone}</span>}
-                  {bookedSummary && (
-                    <em>
-                      {bookedSummary.label}
-                      {bookedSummary.duration > 0
-                        ? ` · ${formatDuration(bookedSummary.duration)}`
-                        : ''}
-                    </em>
-                  )}
-                </div>
+      ) : bookingMode ? (
+        <form className="owner-book-form" onSubmit={submitOwnerBooking}>
+          <div className="owner-book-header">
+            <button
+              type="button"
+              className="owner-book-back"
+              onClick={() => {
+                setBookingMode(false);
+                setBookError('');
+              }}
+            >
+              <ChevronLeft size={16} />
+              返回當日預約
+            </button>
+            <strong className="owner-book-title">新增客人預約</strong>
+          </div>
+
+          {services.length > 0 && (
+            <div className="owner-book-section">
+              <h3 className="day-section-title">1. 選擇預約項目</h3>
+              <CustomerServicePicker
+                categories={categories}
+                services={services}
+                rules={categoryRules}
+                selection={bookSelection}
+                showPrice={true}
+                showDuration={true}
+                onChangeSelection={(next) => {
+                  setBookSelection(next);
+                  setBookError('');
+                }}
+              />
+            </div>
+          )}
+
+          {canPickBookTime && (
+            <div className="owner-book-section">
+              <div className="owner-book-section-head">
+                <h3 className="day-section-title">
+                  {services.length > 0 ? '2. 選擇預約時間' : '1. 選擇預約時間'}
+                </h3>
+                {services.length > 0 && bookEval.totalDuration > 0 && (
+                  <span className="owner-book-dur-tag">
+                    需 {formatDuration(bookEval.totalDuration)}
+                  </span>
+                )}
               </div>
-            );
-          })}
-        </div>
+              {ownerTimeOptions.length > 0 ? (
+                <>
+                  <div className="owner-time-grid">
+                    {ownerTimeOptions.map((opt) => {
+                      const active = effectiveBookTime === opt.time;
+                      return (
+                        <button
+                          key={opt.time}
+                          type="button"
+                          className={`owner-time-pill ${active ? 'active' : ''} ${!opt.isOpen ? 'is-unopened' : ''}`}
+                          onClick={() => {
+                            setBookTime(opt.time);
+                            setBookError('');
+                          }}
+                        >
+                          {opt.time}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {hasUnopenedOptions && (
+                    <p className="owner-book-hint">
+                      虛線時段為尚未對外開放時間，登記後僅鎖定此筆預約，不會開放其他時段。
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="owner-book-empty-time">
+                  當天營業時間內沒有足夠的不撞期空檔。
+                </p>
+              )}
+            </div>
+          )}
+
+          {canPickBookTime && effectiveBookTime && (
+            <div className="owner-book-section">
+              <h3 className="day-section-title">
+                {services.length > 0 ? '3. 客人資料' : '2. 客人資料'}
+              </h3>
+              <div className="owner-book-fields">
+                <label className="owner-book-field">
+                  <span>客人姓名 *</span>
+                  <input
+                    type="text"
+                    value={bookName}
+                    onChange={(e) => setBookName(e.target.value)}
+                    placeholder="輸入客人稱呼或姓名"
+                    maxLength={40}
+                    required
+                  />
+                </label>
+                <label className="owner-book-field">
+                  <span>聯絡方式（選填）</span>
+                  <input
+                    type="text"
+                    value={bookPhone}
+                    onChange={(e) => setBookPhone(e.target.value)}
+                    placeholder="手機號碼或 IG 帳號"
+                    maxLength={40}
+                  />
+                </label>
+                <label className="owner-book-field">
+                  <span>備註（選填）</span>
+                  <textarea
+                    rows={2}
+                    value={bookNote}
+                    onChange={(e) => setBookNote(e.target.value)}
+                    placeholder="款式需求或備註事項"
+                    maxLength={500}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {bookError && <p className="owner-book-error">{bookError}</p>}
+
+          <button
+            type="submit"
+            className="btn primary day-save-btn"
+            disabled={
+              busy ||
+              !canPickBookTime ||
+              !effectiveBookTime ||
+              !bookName.trim()
+            }
+          >
+            {busy ? '建立中…' : '確認建立預約'}
+          </button>
+        </form>
       ) : (
-        <div className="empty day-booked-empty">
-          <CalendarDays size={28} strokeWidth={1.2} />
-          <p>尚無已確認預約</p>
+        <div className="day-booked-wrap">
+          {rebookDraft && !isPastDate && (
+            <div className="owner-rebook-banner">
+              <span>
+                準備幫 <strong>{rebookDraft.name || '這位客人'}</strong> 預約下次
+              </span>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={onClearRebookDraft}
+              >
+                清除
+              </button>
+            </div>
+          )}
+
+          {!isPastDate && (
+            <button
+              type="button"
+              className="owner-add-booking-btn"
+              disabled={busy}
+              onClick={openOwnerBookingForm}
+            >
+              <Plus size={16} />
+              {rebookDraft
+                ? `幫 ${rebookDraft.name || '客人'} 預約這天`
+                : '新增客人預約'}
+            </button>
+          )}
+
+          {bookedSlots.length > 0 ? (
+            <div className="day-booked-list">
+              {bookedSlots.map((s) => {
+                const bookedSummary = formatBookedSlotSummary(s, services);
+                return (
+                  <div className="day-booked-card" key={s.id}>
+                    <div className="day-booked-head">
+                      <strong>{s.time}</strong>
+                      <div className="day-booked-actions">
+                        <button
+                          type="button"
+                          className="text-btn day-booked-action-btn"
+                          disabled={busy}
+                          onClick={() => onCopyConfirmMessage(s)}
+                        >
+                          複製訊息
+                        </button>
+                        <button
+                          type="button"
+                          className="text-btn day-booked-action-btn"
+                          disabled={busy}
+                          onClick={() =>
+                            onStartRebook({
+                              name: s.customer || '',
+                              phone: s.phone || '',
+                            })
+                          }
+                        >
+                          預約下次
+                        </button>
+                        <button
+                          type="button"
+                          className="text-btn"
+                          disabled={busy}
+                          onClick={() => onCancelBooking(s.id)}
+                        >
+                          取消預約
+                        </button>
+                      </div>
+                    </div>
+                    <div className="day-booked-meta">
+                      <b>{s.customer || '貴賓'}</b>
+                      {s.phone && <span>{s.phone}</span>}
+                      {bookedSummary && (
+                        <em>
+                          {bookedSummary.label}
+                          {bookedSummary.duration > 0
+                            ? ` · ${formatDuration(bookedSummary.duration)}`
+                            : ''}
+                        </em>
+                      )}
+                      {s.note && (
+                        <small className="day-booked-note">{s.note}</small>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty day-booked-empty">
+              <CalendarDays size={28} strokeWidth={1.2} />
+              <p>尚無已確認預約</p>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -2154,6 +2498,10 @@ export default function Studio({
   } | null>(null);
   const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
   const [unsavedSaving, setUnsavedSaving] = useState(false);
+  const [rebookDraft, setRebookDraft] = useState<{
+    name: string;
+    phone: string;
+  } | null>(null);
 
   const registerUnsavedGuard = useCallback(
     (key: string, entry: UnsavedGuardEntry | null) => {
@@ -3265,11 +3613,33 @@ export default function Studio({
                   <DayScheduleContent
                     selected={selected}
                     selectedSlots={selectedSlots}
+                    categories={categories}
                     services={services}
+                    categoryRules={parseCategoryRules(shop.category_rules)}
                     openTime={shop.open_time || '09:00'}
                     closeTime={shop.close_time || '17:00'}
                     slotInterval={slotInterval}
                     busy={busy}
+                    rebookDraft={rebookDraft}
+                    onClearRebookDraft={() => setRebookDraft(null)}
+                    onStartRebook={(draft) => {
+                      setRebookDraft(draft);
+                      setToast(
+                        `已記住「${draft.name || '客人'}」資料，請在月曆選擇下次日期`,
+                      );
+                    }}
+                    onCopyConfirmMessage={(slot) => openConfirmMessageModal(slot)}
+                    onOwnerBook={async (payload) => {
+                      try {
+                        await act(
+                          { action: 'owner_book', ...payload },
+                          `已幫 ${payload.name} 建立預約`,
+                        );
+                        return true;
+                      } catch {
+                        return false;
+                      }
+                    }}
                     onRegisterGuard={guardRegistrars.dayDesktop}
                     onSaveSchedule={async ({ mode, ranges }) => {
                       const msg =
@@ -3342,11 +3712,36 @@ export default function Studio({
                     <DayScheduleContent
                       selected={selected}
                       selectedSlots={selectedSlots}
+                      categories={categories}
                       services={services}
+                      categoryRules={parseCategoryRules(shop.category_rules)}
                       openTime={shop.open_time || '09:00'}
                       closeTime={shop.close_time || '17:00'}
                       slotInterval={slotInterval}
                       busy={busy}
+                      rebookDraft={rebookDraft}
+                      onClearRebookDraft={() => setRebookDraft(null)}
+                      onStartRebook={(draft) => {
+                        setRebookDraft(draft);
+                        setOwnerDaySheetOpen(false);
+                        setToast(
+                          `已記住「${draft.name || '客人'}」資料，請在月曆選擇下次日期`,
+                        );
+                      }}
+                      onCopyConfirmMessage={(slot) =>
+                        openConfirmMessageModal(slot)
+                      }
+                      onOwnerBook={async (payload) => {
+                        try {
+                          await act(
+                            { action: 'owner_book', ...payload },
+                            `已幫 ${payload.name} 建立預約`,
+                          );
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
                       onRegisterGuard={guardRegistrars.dayMobile}
                       onSaveSchedule={async ({ mode, ranges }) => {
                         const msg =
