@@ -2881,7 +2881,8 @@ export default function Studio({
   const [requestFilter, setRequestFilter] = useState('pending');
   const [theme, setTheme] = useState<ThemeColors>(DEFAULT_THEME);
 
-  const loading = useRef(false);
+  const requestSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const monthRef = useRef(month);
   const editingThemeRef = useRef(false);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -3089,12 +3090,17 @@ export default function Studio({
 
   const refresh = useCallback(async () => {
     if (!signedIn && !customer) return;
-    if (loading.current) return;
-    loading.current = true;
+    const seq = ++requestSeqRef.current;
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const targetMonth = month;
     try {
       const r = await fetch(
-        `/api/studio?month=${month}${customer ? '&shop=' + encodeURIComponent(shopId!) : ''}`,
-        { cache: 'no-store' },
+        `/api/studio?month=${targetMonth}${customer ? '&shop=' + encodeURIComponent(shopId!) : ''}`,
+        { cache: 'no-store', signal: controller.signal },
       );
       const j = (await r.json()) as {
         error?: string;
@@ -3104,7 +3110,9 @@ export default function Studio({
         services?: ServiceItem[];
       };
       if (!r.ok) throw Error(j.error || '讀取失敗');
-      if (monthRef.current !== month) return;
+      if (seq !== requestSeqRef.current || monthRef.current !== targetMonth) {
+        return;
+      }
       setShop(j.shop);
       setSlots(j.slots);
       setCategories(Array.isArray(j.categories) ? j.categories : []);
@@ -3144,9 +3152,13 @@ export default function Studio({
         }),
       );
     } catch (e: unknown) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      if (seq !== requestSeqRef.current) return;
       setError(e instanceof Error ? e.message : '連線失敗');
     } finally {
-      loading.current = false;
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+      }
     }
   }, [month, customer, shopId, signedIn]);
 
@@ -3159,6 +3171,12 @@ export default function Studio({
       clearTimeout(initId);
     };
   }, [refresh, month]);
+
+  useEffect(() => {
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!customer || dateSheetOpen) return;
