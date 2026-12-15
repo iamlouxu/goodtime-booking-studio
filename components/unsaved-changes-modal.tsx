@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export type UnsavedGuardEntry = {
@@ -26,6 +26,38 @@ export function UnsavedChangesModal({
 }: UnsavedChangesModalProps) {
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPaddingRight = body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    const preventScroll = (e: Event) => {
+      e.preventDefault();
+    };
+    const el = backdropRef.current;
+    el?.addEventListener('wheel', preventScroll, { passive: false });
+    el?.addEventListener('touchmove', preventScroll, { passive: false });
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.paddingRight = prevBodyPaddingRight;
+      el?.removeEventListener('wheel', preventScroll);
+      el?.removeEventListener('touchmove', preventScroll);
+    };
+  }, [open, mounted]);
 
   useEffect(() => {
     if (open) {
@@ -60,6 +92,7 @@ export function UnsavedChangesModal({
 
   return createPortal(
     <div
+      ref={backdropRef}
       className={`unsaved-modal-backdrop ${visible ? 'is-visible' : ''}`}
       role="presentation"
       onClick={(e) => {
@@ -84,7 +117,7 @@ export function UnsavedChangesModal({
         </h3>
 
         <p id="unsaved-modal-desc" className="unsaved-modal-desc">
-          目前的修改尚未儲存，請問是否要儲存後再離開此頁面？
+          修改尚未儲存，要儲存後再離開嗎？
         </p>
 
         <div className="unsaved-modal-actions">

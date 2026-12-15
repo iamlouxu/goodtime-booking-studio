@@ -6034,6 +6034,8 @@ button.stat-card-featured:hover {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: contain;
+  touch-action: none;
   background: rgba(22, 38, 31, 0.34);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -6144,6 +6146,8 @@ button.stat-card-featured:hover {
   place-items: center;
   padding: 20px;
   perspective: 1100px;
+  overscroll-behavior: contain;
+  touch-action: none;
   background: rgba(22, 38, 31, 0.36);
   backdrop-filter: blur(0px);
   -webkit-backdrop-filter: blur(0px);
