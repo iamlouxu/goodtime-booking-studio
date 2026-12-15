@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   CalendarDays,
   Clock3,
@@ -45,6 +45,10 @@ import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
 import { StudioNav } from '@/components/studio-nav';
+import {
+  UnsavedChangesModal,
+  type UnsavedGuardEntry,
+} from '@/components/unsaved-changes-modal';
 import {
   ServicesSettingsCard,
   parseCategoryRules,
@@ -1000,6 +1004,7 @@ function BusinessHoursCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   shop: Shop;
   busy: boolean;
@@ -1008,14 +1013,61 @@ function BusinessHoursCard({
     open_time: string;
     close_time: string;
     slot_interval: number;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
-  const [openDays, setOpenDays] = useState<number[]>(() =>
-    parseOpenDays(shop.open_days),
-  );
-  const [openTime, setOpenTime] = useState(shop.open_time || '09:00');
-  const [closeTime, setCloseTime] = useState(shop.close_time || '17:00');
-  const [interval, setInterval] = useState(shop.slot_interval || 15);
+  const savedOpenDays = parseOpenDays(shop.open_days);
+  const savedOpenTime = shop.open_time || '09:00';
+  const savedCloseTime = shop.close_time || '17:00';
+  const savedInterval = shop.slot_interval || 15;
+
+  const [openDays, setOpenDays] = useState<number[]>(() => savedOpenDays);
+  const [openTime, setOpenTime] = useState(savedOpenTime);
+  const [closeTime, setCloseTime] = useState(savedCloseTime);
+  const [interval, setInterval] = useState(savedInterval);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () => {
+      const a = [...openDays].sort((x, y) => x - y).join(',');
+      const b = [...savedOpenDays].sort((x, y) => x - y).join(',');
+      return (
+        a !== b ||
+        openTime !== savedOpenTime ||
+        closeTime !== savedCloseTime ||
+        interval !== savedInterval
+      );
+    },
+    save: async () => {
+      const res = await onSave({
+        open_days: openDays,
+        open_time: openTime,
+        close_time: closeTime,
+        slot_interval: interval,
+      });
+      return res !== false;
+    },
+    discard: () => {
+      setOpenDays(savedOpenDays);
+      setOpenTime(savedOpenTime);
+      setCloseTime(savedCloseTime);
+      setInterval(savedInterval);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   const timeOptions = Array.from({ length: 36 }, (_, i) => {
     const mins = 6 * 60 + i * 30;
@@ -1116,6 +1168,7 @@ function AutoOpenCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   shop: Shop;
   busy: boolean;
@@ -1123,14 +1176,16 @@ function AutoOpenCard({
     auto_open_enabled: boolean;
     auto_open_day: number;
     min_advance_days: number;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
-  const [enabled, setEnabled] = useState(!!shop.auto_open_enabled);
-  const [day, setDay] = useState(
+  const savedEnabled = !!shop.auto_open_enabled;
+  const savedDay =
     shop.auto_open_day && shop.auto_open_day >= 1 && shop.auto_open_day <= 31
       ? shop.auto_open_day
-      : 20,
-  );
+      : 20;
+  const [enabled, setEnabled] = useState(savedEnabled);
+  const [day, setDay] = useState(savedDay);
   const initialAdvanceDays =
     typeof shop.min_advance_days === 'number' &&
     shop.min_advance_days >= 0 &&
@@ -1149,6 +1204,44 @@ function AutoOpenCard({
   const [useCustomAdvance, setUseCustomAdvance] = useState(
     !advancePresets.some((p) => p.days === initialAdvanceDays),
   );
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      enabled !== savedEnabled ||
+      (enabled && day !== savedDay) ||
+      minAdvanceDays !== initialAdvanceDays,
+    save: async () => {
+      const res = await onSave({
+        auto_open_enabled: enabled,
+        auto_open_day: day,
+        min_advance_days: minAdvanceDays,
+      });
+      return res !== false;
+    },
+    discard: () => {
+      setEnabled(savedEnabled);
+      setDay(savedDay);
+      setMinAdvanceDays(initialAdvanceDays);
+      setUseCustomAdvance(
+        !advancePresets.some((p) => p.days === initialAdvanceDays),
+      );
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
   const wheelRef = useRef<HTMLDivElement>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ITEM_HEIGHT = 38;
@@ -1455,6 +1548,7 @@ function DayScheduleContent({
   busy,
   onSaveSchedule,
   onCancelBooking,
+  onRegisterGuard,
 }: {
   selected: string;
   selectedSlots: Slot[];
@@ -1466,8 +1560,9 @@ function DayScheduleContent({
   onSaveSchedule: (payload: {
     mode: 'open_all' | 'custom' | 'closed_all';
     ranges: { start: string; end: string }[];
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
   onCancelBooking: (slotId: string) => void;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const safeInterval = slotInterval > 0 ? slotInterval : 15;
   const baseStart = timeToMinutes(openTime || '09:00');
@@ -1605,6 +1700,60 @@ function DayScheduleContent({
   ].sort((a, b) => a.start - b.start);
 
   const ticks = buildTimelineTicks(baseStart, baseEnd);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () => {
+      if (isPastDate) return false;
+      const init = deriveInitialState();
+      if (mode !== init.mode) return true;
+      if (mode === 'custom') {
+        const initIntervals = mergeMinuteIntervals(
+          init.ranges.map((r) => [
+            Math.max(baseStart, r.start),
+            Math.min(baseEnd, r.end),
+          ]),
+        );
+        if (initIntervals.length !== effectiveOpenIntervals.length) return true;
+        return initIntervals.some(
+          ([s, e], idx) =>
+            effectiveOpenIntervals[idx]?.[0] !== s ||
+            effectiveOpenIntervals[idx]?.[1] !== e,
+        );
+      }
+      return false;
+    },
+    save: async () => {
+      if (isPastDate) return true;
+      const res = await onSaveSchedule({
+        mode,
+        ranges: effectiveOpenIntervals.map(([s, e]) => ({
+          start: minutesToTime(s),
+          end: e >= 24 * 60 ? '23:59' : minutesToTime(e),
+        })),
+      });
+      return res !== false;
+    },
+    discard: () => {
+      const init = deriveInitialState();
+      setMode(init.mode);
+      setRanges(init.ranges);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   function addCustomRange() {
     if (ranges.length >= 6) return;
@@ -1997,6 +2146,132 @@ export default function Studio({
   const timesSectionRef = useRef<HTMLDivElement>(null);
   const formSectionRef = useRef<HTMLFormElement>(null);
   const skipInitialThemeApplyRef = useRef(true);
+
+  const unsavedGuardsRef = useRef<Map<string, UnsavedGuardEntry>>(new Map());
+  const pendingLeaveRef = useRef<{
+    keys?: string[];
+    proceed: () => void | Promise<void>;
+  } | null>(null);
+  const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
+  const [unsavedSaving, setUnsavedSaving] = useState(false);
+
+  const registerUnsavedGuard = useCallback(
+    (key: string, entry: UnsavedGuardEntry | null) => {
+      if (entry) {
+        unsavedGuardsRef.current.set(key, entry);
+      } else {
+        unsavedGuardsRef.current.delete(key);
+      }
+    },
+    [],
+  );
+
+  const guardRegistrars = useMemo(
+    () => ({
+      theme: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('theme', entry),
+      profile: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('profile', entry),
+      hours: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('hours', entry),
+      autoOpen: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('auto-open', entry),
+      services: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('services', entry),
+      dayDesktop: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('day-schedule-desktop', entry),
+      dayMobile: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('day-schedule-mobile', entry),
+    }),
+    [registerUnsavedGuard],
+  );
+
+  const getDirtyGuards = useCallback((keys?: string[]) => {
+    const entries: UnsavedGuardEntry[] = [];
+    for (const [k, entry] of unsavedGuardsRef.current.entries()) {
+      if (keys && !keys.includes(k)) continue;
+      if (entry.isDirty()) entries.push(entry);
+    }
+    return entries;
+  }, []);
+
+  const guardLeave = useCallback(
+    (proceed: () => void | Promise<void>, keys?: string[]) => {
+      if (getDirtyGuards(keys).length === 0) {
+        void proceed();
+        return;
+      }
+      pendingLeaveRef.current = { keys, proceed };
+      setUnsavedModalOpen(true);
+    },
+    [getDirtyGuards],
+  );
+
+  const handleUnsavedContinueEditing = useCallback(() => {
+    if (unsavedSaving) return;
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+  }, [unsavedSaving]);
+
+  const handleUnsavedDiscardAndLeave = useCallback(() => {
+    if (unsavedSaving) return;
+    const pending = pendingLeaveRef.current;
+    if (pending) {
+      for (const entry of getDirtyGuards(pending.keys)) {
+        entry.discard();
+      }
+    }
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+    if (pending) {
+      void pending.proceed();
+    }
+  }, [unsavedSaving, getDirtyGuards]);
+
+  const handleUnsavedSaveAndLeave = useCallback(async () => {
+    if (unsavedSaving) return;
+    const pending = pendingLeaveRef.current;
+    if (!pending) {
+      setUnsavedModalOpen(false);
+      return;
+    }
+    const dirtyEntries = getDirtyGuards(pending.keys);
+    setUnsavedSaving(true);
+    let allSaved = true;
+    for (const entry of dirtyEntries) {
+      try {
+        const ok = await entry.save();
+        if (!ok) {
+          allSaved = false;
+          break;
+        }
+      } catch {
+        allSaved = false;
+        break;
+      }
+    }
+    setUnsavedSaving(false);
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+    if (allSaved) {
+      await pending.proceed();
+    }
+  }, [unsavedSaving, getDirtyGuards]);
+
+  useEffect(() => {
+    if (customer || !signedIn) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      for (const entry of unsavedGuardsRef.current.values()) {
+        if (entry.isDirty()) {
+          e.preventDefault();
+          e.returnValue = '';
+          return;
+        }
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [customer, signedIn]);
 
   useEffect(() => {
     const scope = shopId || 'owner';
@@ -2795,6 +3070,15 @@ export default function Studio({
     { id: 'poster', name: '空檔製圖', icon: ImageIcon },
   ];
 
+  const performLogout = async () => {
+    await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    });
+    location.href = '/';
+  };
+
   return (
     <div className="app-shell">
       {notice}
@@ -2806,7 +3090,10 @@ export default function Studio({
             badge: n.id === 'requests' ? pending.length : undefined,
           }))}
           activeId={tab}
-          onSelect={setTab}
+          onSelect={(nextTab) => {
+            if (nextTab === tab) return;
+            guardLeave(() => setTab(nextTab));
+          }}
         />
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
@@ -2819,14 +3106,7 @@ export default function Studio({
           </a>
           <button
             type="button"
-            onClick={async () => {
-              await fetch('/api/auth', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'logout' }),
-              });
-              location.href = '/';
-            }}
+            onClick={() => guardLeave(performLogout)}
           >
             <LogOut size={17} />
             登出帳號
@@ -2873,7 +3153,7 @@ export default function Studio({
                   className="stat-card"
                   onClick={() => {
                     setRequestFilter('pending');
-                    setTab('requests');
+                    guardLeave(() => setTab('requests'));
                   }}
                 >
                   <span className="stat-bar pink" aria-hidden="true" />
@@ -2894,11 +3174,16 @@ export default function Studio({
                   type="button"
                   className="stat-card"
                   onClick={() => {
-                    const curMonth = todayStr.slice(0, 7);
-                    if (month !== curMonth) {
-                      editMonth(curMonth);
-                    }
-                    setSelected(todayStr);
+                    guardLeave(
+                      () => {
+                        const curMonth = todayStr.slice(0, 7);
+                        if (month !== curMonth) {
+                          editMonth(curMonth);
+                        }
+                        setSelected(todayStr);
+                      },
+                      ['day-schedule-desktop', 'day-schedule-mobile'],
+                    );
                   }}
                 >
                   <span className="stat-bar green" aria-hidden="true" />
@@ -2916,14 +3201,23 @@ export default function Studio({
                 </button>
                 <PosterFlipCard
                   month={month}
-                  onOpen={() => setTab('poster')}
+                  onOpen={() => guardLeave(() => setTab('poster'))}
                 />
               </div>
 
               <div className="calendar-layout">
                 <section className="card calendar-card">
                   <div className="calendar-toolbar">
-                    <MonthSwitch month={month} setMonth={editMonth} />
+                    <MonthSwitch
+                      month={month}
+                      setMonth={(m) => {
+                        if (m === month) return;
+                        guardLeave(() => editMonth(m), [
+                          'day-schedule-desktop',
+                          'day-schedule-mobile',
+                        ]);
+                      }}
+                    />
                     <div className="toolbar-end">
                       <button
                         type="button"
@@ -2946,12 +3240,22 @@ export default function Studio({
                     selected={selected}
                     slotInterval={slotInterval}
                     onSelect={(d) => {
-                      setSelected(d);
-                      if (
-                        typeof window !== 'undefined' &&
-                        window.innerWidth <= 1000
-                      ) {
-                        setOwnerDaySheetOpen(true);
+                      const openSelected = () => {
+                        setSelected(d);
+                        if (
+                          typeof window !== 'undefined' &&
+                          window.innerWidth <= 1000
+                        ) {
+                          setOwnerDaySheetOpen(true);
+                        }
+                      };
+                      if (d === selected) {
+                        openSelected();
+                      } else {
+                        guardLeave(openSelected, [
+                          'day-schedule-desktop',
+                          'day-schedule-mobile',
+                        ]);
                       }
                     }}
                   />
@@ -2966,6 +3270,7 @@ export default function Studio({
                     closeTime={shop.close_time || '17:00'}
                     slotInterval={slotInterval}
                     busy={busy}
+                    onRegisterGuard={guardRegistrars.dayDesktop}
                     onSaveSchedule={async ({ mode, ranges }) => {
                       const msg =
                         mode === 'open_all'
@@ -2983,7 +3288,10 @@ export default function Studio({
                           },
                           msg,
                         );
-                      } catch {}
+                        return true;
+                      } catch {
+                        return false;
+                      }
                     }}
                     onCancelBooking={(slotId) => {
                       if (
@@ -3006,7 +3314,9 @@ export default function Studio({
                   className="bottom-sheet-backdrop owner-day-sheet"
                   onClick={(e) => {
                     if (e.target === e.currentTarget) {
-                      setOwnerDaySheetOpen(false);
+                      guardLeave(() => setOwnerDaySheetOpen(false), [
+                        'day-schedule-mobile',
+                      ]);
                     }
                   }}
                 >
@@ -3021,7 +3331,11 @@ export default function Studio({
                       type="button"
                       className="icon-btn owner-sheet-close"
                       aria-label="關閉"
-                      onClick={() => setOwnerDaySheetOpen(false)}
+                      onClick={() =>
+                        guardLeave(() => setOwnerDaySheetOpen(false), [
+                          'day-schedule-mobile',
+                        ])
+                      }
                     >
                       <X size={18} />
                     </button>
@@ -3033,6 +3347,7 @@ export default function Studio({
                       closeTime={shop.close_time || '17:00'}
                       slotInterval={slotInterval}
                       busy={busy}
+                      onRegisterGuard={guardRegistrars.dayMobile}
                       onSaveSchedule={async ({ mode, ranges }) => {
                         const msg =
                           mode === 'open_all'
@@ -3051,7 +3366,10 @@ export default function Studio({
                             msg,
                           );
                           setOwnerDaySheetOpen(false);
-                        } catch {}
+                          return true;
+                        } catch {
+                          return false;
+                        }
                       }}
                       onCancelBooking={(slotId) => {
                         if (
@@ -3199,25 +3517,33 @@ export default function Studio({
             <div className="settings-grid">
               <ThemeStudioCard
                 theme={theme}
+                savedTheme={parseShopTheme(shop.theme)}
                 setTheme={setTheme}
                 shopName={shop.name}
                 shopAvatar={shop.avatar}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.theme}
                 onEditingChange={(editing) => {
                   editingThemeRef.current = editing;
                 }}
                 onSave={async (nextTheme) => {
                   editingThemeRef.current = false;
-                  await act(
-                    { action: 'theme', theme: nextTheme },
-                    '主題配色已儲存',
-                  );
                   try {
-                    localStorage.setItem(
-                      `goodtime_theme_${shopId || 'owner'}`,
-                      JSON.stringify(nextTheme),
+                    await act(
+                      { action: 'theme', theme: nextTheme },
+                      '主題配色已儲存',
                     );
-                  } catch {}
+                    try {
+                      localStorage.setItem(
+                        `goodtime_theme_${shopId || 'owner'}`,
+                        JSON.stringify(nextTheme),
+                      );
+                    } catch {}
+                    return true;
+                  } catch {
+                    editingThemeRef.current = true;
+                    return false;
+                  }
                 }}
               />
 
@@ -3225,13 +3551,21 @@ export default function Studio({
                 key={`${shop.name}|${shop.avatar || ''}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.profile}
                 onSave={async (name, avatar) => {
+                  if (!name.trim()) {
+                    setToast('請填寫工作室名稱');
+                    return false;
+                  }
                   try {
                     await act(
-                      { action: 'settings', name, avatar },
+                      { action: 'settings', name: name.trim(), avatar },
                       '工作室資訊已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3268,14 +3602,7 @@ export default function Studio({
                   <button
                     type="button"
                     className="btn"
-                    onClick={async () => {
-                      await fetch('/api/auth', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'logout' }),
-                      });
-                      location.href = '/';
-                    }}
+                    onClick={() => guardLeave(performLogout)}
                   >
                     <LogOut size={16} />
                     登出帳號
@@ -3287,13 +3614,21 @@ export default function Studio({
                 key={`${shop.open_days || ''}|${shop.open_time || ''}|${shop.close_time || ''}|${shop.slot_interval || 15}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.hours}
                 onSave={async (payload) => {
+                  if (!payload.open_days.length) {
+                    setToast('請至少選擇一個固定營業日');
+                    return false;
+                  }
                   try {
                     await act(
                       { action: 'save_hours', ...payload },
                       '營業時間已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3301,13 +3636,17 @@ export default function Studio({
                 key={`${shop.auto_open_enabled || 0}|${shop.auto_open_day || 20}|${shop.min_advance_days || 0}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.autoOpen}
                 onSave={async (payload) => {
                   try {
                     await act(
                       { action: 'save_auto_open', ...payload },
                       '排程開放設定已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3319,13 +3658,17 @@ export default function Studio({
                 showPrice={shop.show_price !== 0}
                 showDuration={shop.show_duration !== 0}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.services}
                 onSave={async (payload) => {
                   try {
                     await act(
                       { action: 'save_services', ...payload },
                       '類別與項目設定已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
             </div>
@@ -3386,6 +3729,16 @@ export default function Studio({
           </div>
         </Modal>
       )}
+
+      <UnsavedChangesModal
+        open={unsavedModalOpen}
+        saving={unsavedSaving}
+        onSaveAndLeave={() => {
+          void handleUnsavedSaveAndLeave();
+        }}
+        onContinueEditing={handleUnsavedContinueEditing}
+        onDiscardAndLeave={handleUnsavedDiscardAndLeave}
+      />
     </div>
   );
 }
@@ -3394,14 +3747,44 @@ function StudioProfileCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   shop: Shop;
   busy: boolean;
-  onSave: (name: string, avatar: string | null) => Promise<void>;
+  onSave: (name: string, avatar: string | null) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const [name, setName] = useState(shop.name);
   const [avatar, setAvatar] = useState<string | null>(shop.avatar || null);
   const [compressing, setCompressing] = useState(false);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      name !== shop.name || (avatar || null) !== (shop.avatar || null),
+    save: async () => {
+      const res = await onSave(name.trim(), avatar);
+      return res !== false;
+    },
+    discard: () => {
+      setName(shop.name);
+      setAvatar(shop.avatar || null);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   return (
     <section className="card settings-card">
@@ -3485,20 +3868,24 @@ function StudioProfileCard({
 
 function ThemeStudioCard({
   theme,
+  savedTheme,
   setTheme,
   shopName,
   shopAvatar,
   busy,
   onEditingChange,
   onSave,
+  onRegisterGuard,
 }: {
   theme: ThemeColors;
+  savedTheme: ThemeColors;
   setTheme: (t: ThemeColors) => void;
   shopName: string;
   shopAvatar?: string | null;
   busy: boolean;
   onEditingChange: (editing: boolean) => void;
-  onSave: (t: ThemeColors) => Promise<void>;
+  onSave: (t: ThemeColors) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const [activeSlot, setActiveSlot] = useState<ThemeSlotKey>('primary');
   const currentHex = theme[activeSlot];
@@ -3509,6 +3896,38 @@ function ThemeStudioCard({
   const [previewOpen, setPreviewOpen] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      theme.primary.toLowerCase() !== savedTheme.primary.toLowerCase() ||
+      theme.accent.toLowerCase() !== savedTheme.accent.toLowerCase() ||
+      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase(),
+    save: async () => {
+      const res = await onSave(theme);
+      return res !== false;
+    },
+    discard: () => {
+      onEditingChange(false);
+      setTheme(savedTheme);
+      setHsv(hexToHsv(savedTheme[activeSlot]));
+      setHexDraft(savedTheme[activeSlot]);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   function selectSlot(slot: ThemeSlotKey) {
     setActiveSlot(slot);

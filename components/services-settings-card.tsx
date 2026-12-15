@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -17,6 +17,7 @@ import {
 import { ReorderList } from '@/components/reorder-list';
 import { ConfirmModal } from '@/components/confirm-modal';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
+import type { UnsavedGuardEntry } from '@/components/unsaved-changes-modal';
 
 export type CategoryRule = {
   id: string;
@@ -161,6 +162,7 @@ export function ServicesSettingsCard({
   showDuration,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   categories: StudioCategoryRecord[];
   services: StudioServiceRecord[];
@@ -168,11 +170,13 @@ export function ServicesSettingsCard({
   showPrice: boolean;
   showDuration: boolean;
   busy: boolean;
-  onSave: (payload: SaveServicesPayload) => Promise<void>;
+  onSave: (payload: SaveServicesPayload) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
+  const cardRef = useRef<HTMLElement | null>(null);
   const rulesSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const [cats, setCats] = useState<LocalCategory[]>(() =>
+  const buildInitialCats = (): LocalCategory[] =>
     categories.length
       ? categories.map((c) => ({
           id: c.id,
@@ -199,11 +203,12 @@ export function ServicesSettingsCard({
             note_public: true,
             requires_category_ids: [],
           },
-        ],
-  );
+        ];
 
-  const [rows, setRows] = useState<LocalServiceRow[]>(() => {
-    const fallbackCatId = cats[0]?.id || 'cat-default';
+  const [cats, setCats] = useState<LocalCategory[]>(buildInitialCats);
+
+  const buildInitialRows = (initialCats: LocalCategory[]): LocalServiceRow[] => {
+    const fallbackCatId = initialCats[0]?.id || 'cat-default';
     return services.length
       ? services.map((s) => ({
           id: s.id,
@@ -246,7 +251,11 @@ export function ServicesSettingsCard({
             note_public: true,
           },
         ];
-  });
+  };
+
+  const [rows, setRows] = useState<LocalServiceRow[]>(() =>
+    buildInitialRows(cats),
+  );
 
   const [rules, setRules] = useState<CategoryRule[]>(() => categoryRules);
   const [rulesPanelOpen, setRulesPanelOpen] = useState(false);
@@ -565,8 +574,42 @@ export function ServicesSettingsCard({
     return cat.note_public ? '公開' : '僅後台';
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function serializeState(
+    nextCats: LocalCategory[],
+    nextRows: LocalServiceRow[],
+    nextRules: CategoryRule[],
+    nextShowPrice: boolean,
+    nextShowDuration: boolean,
+  ) {
+    return JSON.stringify({
+      showPrice: nextShowPrice,
+      showDuration: nextShowDuration,
+      rules: nextRules,
+      cats: nextCats,
+      rows: nextRows,
+    });
+  }
+
+  const initialStateRef = useRef<{
+    cats: LocalCategory[];
+    rows: LocalServiceRow[];
+    rules: CategoryRule[];
+    showPrice: boolean;
+    showDuration: boolean;
+    snapshot: string;
+  } | null>(null);
+  if (initialStateRef.current === null) {
+    initialStateRef.current = {
+      cats,
+      rows,
+      rules,
+      showPrice: localShowPrice,
+      showDuration: localShowDuration,
+      snapshot: serializeState(cats, rows, rules, localShowPrice, localShowDuration),
+    };
+  }
+
+  async function submitSave(): Promise<boolean> {
     setFormError('');
 
     if (ruleDraft) {
@@ -576,7 +619,7 @@ export function ServicesSettingsCard({
         behavior: 'smooth',
         block: 'start',
       });
-      return;
+      return false;
     }
 
     const validCats = cats
@@ -584,7 +627,8 @@ export function ServicesSettingsCard({
       .filter((c) => c.name);
     if (!validCats.length) {
       setFormError('請至少保留一個有效的服務類別');
-      return;
+      cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return false;
     }
 
     const validCatIds = new Set(validCats.map((c) => c.id));
@@ -607,13 +651,15 @@ export function ServicesSettingsCard({
           setFormError(`「${name}」已設為依數量計價，請填寫計價單位`);
           setOpenCatIds((prev) => new Set(prev).add(r.category_id));
           setOpenItemId(r.id);
-          return;
+          cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return false;
         }
         if (!Number.isInteger(maxQty) || maxQty < 1 || maxQty > 99) {
           setFormError(`「${name}」的數量上限需為 1～99 的整數`);
           setOpenCatIds((prev) => new Set(prev).add(r.category_id));
           setOpenItemId(r.id);
-          return;
+          cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return false;
         }
       }
       validRows.push({
@@ -636,7 +682,8 @@ export function ServicesSettingsCard({
 
     if (!validRows.length) {
       setFormError('請至少新增並填寫一個服務細項名稱');
-      return;
+      cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return false;
     }
 
     const validRules = rules
@@ -650,19 +697,74 @@ export function ServicesSettingsCard({
     setIsSortingCats(false);
     setSortingItemsCatId(null);
 
-    await onSave({
+    const saved = await onSave({
       show_price: localShowPrice,
       show_duration: localShowDuration,
       category_rules: validRules,
       categories: validCats,
       services: validRows,
     });
+    return saved !== false;
   }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await submitSave();
+  }
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () => {
+      if (ruleDraft !== null || newCatName.trim().length > 0) return true;
+      const cur = serializeState(
+        cats,
+        rows,
+        rules,
+        localShowPrice,
+        localShowDuration,
+      );
+      return cur !== initialStateRef.current?.snapshot;
+    },
+    save: () => submitSave(),
+    discard: () => {
+      const init = initialStateRef.current;
+      if (!init) return;
+      setCats(init.cats);
+      setRows(init.rows);
+      setRules(init.rules);
+      setLocalShowPrice(init.showPrice);
+      setLocalShowDuration(init.showDuration);
+      setRuleDraft(null);
+      setEditingRuleId(null);
+      setIsNewRuleDraft(false);
+      setNewCatName('');
+      setFormError('');
+      setIsSortingCats(false);
+      setSortingItemsCatId(null);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   const allExpanded = cats.length > 0 && openCatIds.size === cats.length;
 
   return (
-    <section className="card settings-card services-settings-card">
+    <section
+      ref={cardRef}
+      className="card settings-card services-settings-card"
+    >
       <h2>類別與項目設定</h2>
 
       {/* 01 顧客端顯示設定 */}

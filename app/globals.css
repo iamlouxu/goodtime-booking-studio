@@ -6135,6 +6135,161 @@ button.stat-card-featured:hover {
   background: var(--green-hover);
 }
 
+/* Unsaved Changes Modal (centered Motion react-modal spring & 3D perspective) */
+.unsaved-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  perspective: 1100px;
+  background: rgba(22, 38, 31, 0.36);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  opacity: 0;
+  transition:
+    opacity 0.22s ease,
+    backdrop-filter 0.24s ease,
+    -webkit-backdrop-filter 0.24s ease;
+}
+
+.unsaved-modal-backdrop.is-visible {
+  opacity: 1;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.unsaved-modal-dialog {
+  width: 100%;
+  max-width: 368px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  padding: 28px 24px 20px;
+  box-shadow:
+    0 28px 64px rgba(22, 38, 31, 0.22),
+    0 6px 18px rgba(22, 38, 31, 0.08);
+  text-align: center;
+  transform-origin: center center;
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.92) rotateX(10deg);
+  transition:
+    opacity 0.2s cubic-bezier(0.4, 0, 1, 1),
+    transform 0.22s cubic-bezier(0.4, 0, 1, 1);
+  will-change: transform, opacity;
+}
+
+.unsaved-modal-dialog.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1) rotateX(0deg);
+  transition:
+    opacity 0.24s ease-out,
+    transform 0.36s cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+.unsaved-modal-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 14px;
+  border-radius: 999px;
+  background: var(--green-soft, var(--soft));
+  border: 1.5px solid var(--border);
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.unsaved-modal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.unsaved-modal-desc {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.unsaved-modal-actions {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unsaved-modal-btn {
+  width: 100%;
+  border-radius: 999px;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.unsaved-modal-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.unsaved-modal-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.unsaved-modal-btn--primary {
+  padding: 13px 18px;
+  background: var(--green);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 6px 16px rgba(22, 38, 31, 0.12);
+}
+
+.unsaved-modal-btn--primary:hover:not(:disabled) {
+  background: var(--green-hover);
+  transform: translateY(-1px);
+}
+
+.unsaved-modal-btn--secondary {
+  padding: 12px 18px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.unsaved-modal-btn--secondary:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: var(--green);
+}
+
+.unsaved-modal-btn--ghost {
+  margin-top: 2px;
+  padding: 9px 14px;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.unsaved-modal-btn--ghost:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--soft);
+}
+
 @media (max-width: 700px) {
   .svc-display-card {
     padding: 14px 15px;
@@ -6157,6 +6312,9 @@ button.stat-card-featured:hover {
 @media (prefers-reduced-motion: reduce) {
   .fx-modal-backdrop,
   .fx-modal-dialog,
+  .unsaved-modal-backdrop,
+  .unsaved-modal-dialog,
+  .unsaved-modal-btn,
   .svc-switch-thumb,
   .reorder-card {
     transition-duration: 0.01ms !important;
