@@ -5800,6 +5800,7 @@ button.stat-card-featured:hover {
 }
 
 .svc-duration-display {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5809,6 +5810,20 @@ button.stat-card-featured:hover {
   border: 1px solid color-mix(in srgb, var(--green) 22%, var(--border));
   border-radius: 14px;
   background: var(--card);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.svc-duration-display.is-interactive {
+  cursor: pointer;
+}
+
+.svc-duration-display.is-interactive:hover {
+  border-color: color-mix(in srgb, var(--green) 48%, var(--border));
+  background: color-mix(in srgb, var(--green-soft) 35%, var(--card));
+}
+
+.svc-duration-display.is-editing {
+  border-color: var(--green);
 }
 
 .svc-duration-display strong {
@@ -5818,6 +5833,43 @@ button.stat-card-featured:hover {
   line-height: 1.2;
 }
 
+.svc-duration-display-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.svc-duration-edit-icon {
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.svc-duration-input-row {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+
+.svc-duration-input-row input {
+  width: 88px;
+  padding: 4px 8px;
+  border: 1px solid var(--green);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--green);
+  font-size: 20px;
+  font-weight: 800;
+  text-align: center;
+  outline: none;
+}
+
+.svc-duration-input-row b {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
 .svc-duration-display span {
   font-size: 12.5px;
   color: var(--muted);
@@ -5825,7 +5877,7 @@ button.stat-card-featured:hover {
 
 .svc-duration-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -5854,6 +5906,13 @@ button.stat-card-featured:hover {
 .svc-duration-grid button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.svc-duration-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
 }
 
 .svc-duration-reset {
@@ -6307,9 +6366,12 @@ button.stat-card-featured:hover {
   .svc-item-editor {
     padding: 12px 13px 14px;
   }
+  .svc-duration-grid {
+    gap: 6px;
+  }
   .svc-duration-grid button {
-    padding: 10px 4px;
-    font-size: 13px;
+    padding: 10px 2px;
+    font-size: 12.5px;
   }
 }
 

@@ -9,6 +9,7 @@ import {
   FileText,
   Link2,
   LockKeyhole,
+  Pencil,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -273,6 +274,10 @@ export function ServicesSettingsCard({
   const [openCatCompatIds, setOpenCatCompatIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [editingDurationId, setEditingDurationId] = useState<string | null>(
+    null,
+  );
+  const [durationDraft, setDurationDraft] = useState('');
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [isSortingCats, setIsSortingCats] = useState(false);
   const [sortingItemsCatId, setSortingItemsCatId] = useState<string | null>(
@@ -1690,21 +1695,116 @@ export function ServicesSettingsCard({
                                             <span className="svc-field-label">
                                               所需時長
                                             </span>
-                                            <div className="svc-duration-display">
-                                              <strong>
-                                                {item.duration_minutes > 0
-                                                  ? formatDuration(
+                                            {editingDurationId === item.id ? (
+                                              <div className="svc-duration-display is-editing">
+                                                <div className="svc-duration-input-row">
+                                                  <input
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={0}
+                                                    max={MAX_DURATION_MINUTES}
+                                                    autoFocus
+                                                    aria-label="直接輸入所需時長（分鐘）"
+                                                    value={durationDraft}
+                                                    onChange={(e) =>
+                                                      setDurationDraft(
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    onBlur={() => {
+                                                      const parsed = Number(
+                                                        durationDraft.trim(),
+                                                      );
+                                                      if (
+                                                        durationDraft.trim() !==
+                                                          '' &&
+                                                        Number.isFinite(parsed)
+                                                      ) {
+                                                        const clamped = Math.min(
+                                                          MAX_DURATION_MINUTES,
+                                                          Math.max(
+                                                            0,
+                                                            Math.round(parsed),
+                                                          ),
+                                                        );
+                                                        setRows((prev) =>
+                                                          prev.map((r) =>
+                                                            r.id === item.id
+                                                              ? {
+                                                                  ...r,
+                                                                  duration_minutes:
+                                                                    clamped,
+                                                                }
+                                                              : r,
+                                                          ),
+                                                        );
+                                                      }
+                                                      setEditingDurationId(null);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                      if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        e.currentTarget.blur();
+                                                      } else if (
+                                                        e.key === 'Escape'
+                                                      ) {
+                                                        e.preventDefault();
+                                                        setEditingDurationId(
+                                                          null,
+                                                        );
+                                                      }
+                                                    }}
+                                                  />
+                                                  <b>分鐘</b>
+                                                </div>
+                                                <span>
+                                                  輸入 0～{MAX_DURATION_MINUTES}{' '}
+                                                  分鐘後按 Enter 套用
+                                                </span>
+                                              </div>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                className="svc-duration-display is-interactive"
+                                                onClick={() => {
+                                                  setEditingDurationId(item.id);
+                                                  setDurationDraft(
+                                                    String(
                                                       item.duration_minutes,
-                                                    )
-                                                  : '尚未設定'}
-                                              </strong>
-                                              <span>
-                                                {item.duration_minutes > 0
-                                                  ? `共 ${item.duration_minutes} 分鐘`
-                                                  : '0 分鐘（不增加施作時間）'}
-                                              </span>
-                                            </div>
+                                                    ),
+                                                  );
+                                                }}
+                                              >
+                                                <strong className="svc-duration-display-main">
+                                                  {item.duration_minutes > 0
+                                                    ? formatDuration(
+                                                        item.duration_minutes,
+                                                      )
+                                                    : '0 分鐘'}
+                                                  <Pencil
+                                                    size={14}
+                                                    className="svc-duration-edit-icon"
+                                                  />
+                                                </strong>
+                                                <span>
+                                                  {item.duration_minutes > 0
+                                                    ? `共 ${item.duration_minutes} 分鐘・可直接輸入`
+                                                    : '0 分鐘（不增加施作時間）・可直接輸入'}
+                                                </span>
+                                              </button>
+                                            )}
                                             <div className="svc-duration-grid">
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes <= 0
+                                                }
+                                                onClick={() =>
+                                                  addMinutes(item.id, -5)
+                                                }
+                                              >
+                                                −5 分
+                                              </button>
                                               <button
                                                 type="button"
                                                 disabled={
@@ -1745,6 +1845,18 @@ export function ServicesSettingsCard({
                                                   MAX_DURATION_MINUTES
                                                 }
                                                 onClick={() =>
+                                                  addMinutes(item.id, 5)
+                                                }
+                                              >
+                                                +5 分
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  item.duration_minutes >=
+                                                  MAX_DURATION_MINUTES
+                                                }
+                                                onClick={() =>
                                                   addMinutes(item.id, 15)
                                                 }
                                               >
@@ -1775,28 +1887,51 @@ export function ServicesSettingsCard({
                                                 +60 分
                                               </button>
                                             </div>
-                                            <button
-                                              type="button"
-                                              className="svc-duration-reset"
-                                              disabled={
-                                                item.duration_minutes === 60
-                                              }
-                                              onClick={() =>
-                                                setRows((prev) =>
-                                                  prev.map((r) =>
-                                                    r.id === item.id
-                                                      ? {
-                                                          ...r,
-                                                          duration_minutes: 60,
-                                                        }
-                                                      : r,
-                                                  ),
-                                                )
-                                              }
-                                            >
-                                              <RotateCcw size={13} />
-                                              設為 1 小時
-                                            </button>
+                                            <div className="svc-duration-quick-row">
+                                              <button
+                                                type="button"
+                                                className="svc-duration-reset"
+                                                disabled={
+                                                  item.duration_minutes === 0
+                                                }
+                                                onClick={() =>
+                                                  setRows((prev) =>
+                                                    prev.map((r) =>
+                                                      r.id === item.id
+                                                        ? {
+                                                            ...r,
+                                                            duration_minutes: 0,
+                                                          }
+                                                        : r,
+                                                    ),
+                                                  )
+                                                }
+                                              >
+                                                歸零
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="svc-duration-reset"
+                                                disabled={
+                                                  item.duration_minutes === 60
+                                                }
+                                                onClick={() =>
+                                                  setRows((prev) =>
+                                                    prev.map((r) =>
+                                                      r.id === item.id
+                                                        ? {
+                                                            ...r,
+                                                            duration_minutes: 60,
+                                                          }
+                                                        : r,
+                                                    ),
+                                                  )
+                                                }
+                                              >
+                                                <RotateCcw size={13} />
+                                                設為 1 小時
+                                              </button>
+                                            </div>
                                           </div>
 
                                           {/* 11 項目備註 */}
