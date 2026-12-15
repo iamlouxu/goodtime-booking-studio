@@ -1237,10 +1237,9 @@ export async function POST(req: Request) {
         if (
           !Number.isInteger(duration) ||
           duration < 0 ||
-          duration > 720 ||
-          duration % 15 !== 0
+          duration > 720
         ) {
-          return fail("項目時間需為 15 分鐘的倍數（0～720 分鐘）");
+          return fail("項目時間需為 0～720 分鐘的整數");
         }
         const rawCatId =
           typeof item.category_id === "string" ? item.category_id.trim() : "";
