@@ -7297,9 +7297,9 @@ button.stat-card-featured:hover {
 .range-mode-btn {
   padding: 8px 14px;
   font-size: 12.5px;
-  border: 1px solid color-mix(in srgb, var(--green) 36%, var(--border));
-  background: var(--card);
-  color: var(--green);
+  border: 1px solid var(--green);
+  background: var(--green);
+  color: #ffffff;
   transition:
     background-color 0.18s ease,
     border-color 0.18s ease,
@@ -7308,14 +7308,21 @@ button.stat-card-featured:hover {
 }
 
 .range-mode-btn:hover:not(:disabled) {
-  background: var(--green-soft);
-  border-color: var(--green);
+  background: var(--green-hover);
+  border-color: var(--green-hover);
+  color: #ffffff;
 }
 
 .range-mode-btn.is-active {
-  background: var(--green);
+  background: var(--green-soft);
   border-color: var(--green);
-  color: #ffffff;
+  color: var(--green-darkest);
+}
+
+.range-mode-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--green) 18%, var(--card));
+  border-color: var(--green);
+  color: var(--green-darkest);
 }
 
 .calendar-range-banner {

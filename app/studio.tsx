@@ -4023,19 +4023,6 @@ export default function Studio({
                       >
                         {rangeMode ? '結束區間設定' : '設定日期區間'}
                       </button>
-                      <button
-                        type="button"
-                        className="btn primary apply-hours-btn"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(
-                            { action: 'apply_month_hours', month },
-                            `已開放 ${Number(month.slice(5))} 月時段`,
-                          )
-                        }
-                      >
-                        套用營業時間
-                      </button>
                     </div>
                   </div>
                   {rangeMode && (
