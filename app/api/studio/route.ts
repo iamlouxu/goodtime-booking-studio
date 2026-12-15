@@ -1611,6 +1611,475 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
+    if (b.action === "set_date_range_schedule") {
+      const rawStart = String(b.startDate || "").trim();
+      const rawEnd = String(b.endDate || "").trim();
+      if (!validDate(rawStart) || !validDate(rawEnd)) {
+        return fail("日期區間格式不正確");
+      }
+      const startDate = rawStart <= rawEnd ? rawStart : rawEnd;
+      const endDate = rawStart <= rawEnd ? rawEnd : rawStart;
+
+      const nowStr = nowLocal();
+      const todayStr = nowStr.slice(0, 10);
+      if (endDate < todayStr) {
+        return fail("無法調整已過去的日期");
+      }
+
+      const mode = String(b.mode || "");
+      if (!["open_all", "custom", "closed_all"].includes(mode)) {
+        return fail("模式不正確");
+      }
+
+      const openTime = shop.open_time || DEFAULT_OPEN_TIME;
+      const closeTime = shop.close_time || DEFAULT_CLOSE_TIME;
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+      const baseStartMins = timeToMinutes(openTime);
+      const baseEndMins = timeToMinutes(closeTime);
+      if (baseStartMins >= baseEndMins) {
+        return fail("請先設定正確的預設營業時間");
+      }
+
+      let openRanges: Array<[number, number]> = [];
+      if (mode === "open_all") {
+        openRanges = [[baseStartMins, baseEndMins]];
+      } else if (mode === "custom") {
+        const rawRanges = Array.isArray(b.ranges) ? b.ranges : [];
+        if (!rawRanges.length) {
+          return fail("請至少設定一個開放時段，或改選「整天休息」");
+        }
+        for (const r of rawRanges) {
+          if (!r || typeof r !== "object") continue;
+          const startStr = String(r.start || "");
+          const endStr = String(r.end || "");
+          if (!validTime(startStr) || !validTime(endStr)) {
+            return fail("時間格式不正確");
+          }
+          const sMins = timeToMinutes(startStr);
+          const eMins = timeToMinutes(endStr);
+          if (sMins >= eMins) {
+            return fail("結束時間必須晚於開始時間");
+          }
+          const clampedStart = Math.max(baseStartMins, sMins);
+          const clampedEnd = Math.min(baseEndMins, eMins);
+          if (clampedStart < clampedEnd) {
+            openRanges.push([clampedStart, clampedEnd]);
+          }
+        }
+        if (!openRanges.length) {
+          return fail("請在預設營業時間內設定有效的開放時段");
+        }
+      }
+
+      const effectiveStart = startDate < todayStr ? todayStr : startDate;
+      const targetDates: string[] = [];
+      let cursor = effectiveStart;
+      while (cursor <= endDate && targetDates.length <= 32) {
+        targetDates.push(cursor);
+        cursor = addDaysToDateStr(cursor, 1);
+      }
+      if (!targetDates.length) {
+        return fail("選取區間內沒有可調整的日期");
+      }
+      if (targetDates.length > 31) {
+        return fail("單次批量設定最多 31 天，請縮短日期區間");
+      }
+
+      const openDays = parseOpenDays(shop.open_days);
+      const nowTs = Date.now();
+      const stmts = [];
+
+      for (const date of targetDates) {
+        const [dy, dm, dd] = date.split("-").map(Number);
+        const isOpenDay = openDays.includes(new Date(dy, dm - 1, dd).getDay());
+
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'closed', manual = 0, updated = ? WHERE shop_id = ? AND date = ? AND status = 'open' AND (time < ? OR time >= ?)",
+            )
+            .bind(nowTs, shop.id, date, openTime, closeTime),
+        );
+
+        for (let m = baseStartMins; m < baseEndMins; m += interval) {
+          const t = minutesToTime(m);
+          const shouldBeOpen = openRanges.some(
+            ([rStart, rEnd]) => m >= rStart && m < rEnd,
+          );
+          if (shouldBeOpen) {
+            if (`${date}T${t}` <= nowStr) {
+              continue;
+            }
+            const manualFlag = isOpenDay ? 0 : 1;
+            stmts.push(
+              db()
+                .prepare(
+                  "INSERT INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'open', ?, ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'open', manual = excluded.manual, updated = excluded.updated WHERE slots.status = 'closed'",
+                )
+                .bind(crypto.randomUUID(), shop.id, date, t, manualFlag, nowTs),
+            );
+          } else {
+            stmts.push(
+              db()
+                .prepare(
+                  "INSERT INTO slots (id, shop_id, date, time, status, manual, updated) VALUES (?, ?, ?, ?, 'closed', 0, ?) ON CONFLICT(shop_id, date, time) DO UPDATE SET status = 'closed', manual = 0, updated = excluded.updated WHERE slots.status = 'open'",
+                )
+                .bind(crypto.randomUUID(), shop.id, date, t, nowTs),
+            );
+          }
+        }
+      }
+
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+        await db().batch(stmts.slice(i, i + CHUNK_SIZE));
+      }
+
+      return Response.json({ ok: true, updatedDays: targetDates.length });
+    }
+
+    if (b.action === "owner_book") {
+      const date = String(b.date || "").trim();
+      const time = String(b.time || "").trim();
+      const name = String(b.name || "").trim();
+      const phone = String(b.phone || "").trim();
+      const note = String(b.note || "").trim();
+      const serviceId = b.serviceId ? String(b.serviceId).trim() : "";
+
+      if (!validDate(date)) {
+        return fail("日期格式不正確");
+      }
+      if (!/^\d{2}:\d{2}$/.test(time)) {
+        return fail("時間格式不正確");
+      }
+      if (!name || name.length > 40) {
+        return fail("請填寫客人姓名（限 40 字內）");
+      }
+      if (phone.length > 40) {
+        return fail("聯絡方式限 40 字內");
+      }
+      if (note.length > 500) {
+        return fail("備註限 500 字內");
+      }
+
+      const todayStr = nowLocal().slice(0, 10);
+      if (date < todayStr) {
+        return fail("已過去的日期無法建立預約");
+      }
+
+      const interval =
+        shop.slot_interval && [15, 30, 60].includes(shop.slot_interval)
+          ? shop.slot_interval
+          : DEFAULT_SLOT_INTERVAL;
+
+      const activeCatsRes = await db()
+        .prepare(
+          "SELECT id, name, selection_mode, is_required, requires_category_ids FROM service_categories WHERE shop_id = ? AND deleted_at IS NULL",
+        )
+        .bind(shop.id)
+        .all<{
+          id: string;
+          name: string;
+          selection_mode?: string | null;
+          is_required?: number | null;
+          requires_category_ids?: string | null;
+        }>();
+      const activeServicesRes = await db()
+        .prepare(
+          "SELECT id, category_id, name, duration_minutes, price, pricing_mode, price_unit, max_quantity, duration_mode FROM services WHERE shop_id = ? AND deleted_at IS NULL",
+        )
+        .bind(shop.id)
+        .all<{
+          id: string;
+          category_id?: string | null;
+          name: string;
+          duration_minutes: number;
+          price?: number | null;
+          pricing_mode?: string | null;
+          price_unit?: string | null;
+          max_quantity?: number | null;
+          duration_mode?: string | null;
+        }>();
+
+      const activeCats = activeCatsRes.results;
+      const activeServices = activeServicesRes.results;
+      const svcMap = new Map(activeServices.map((s) => [s.id, s]));
+      const catMap = new Map(activeCats.map((c) => [c.id, c]));
+
+      const rawSelected = Array.isArray(b.selectedServices)
+        ? b.selectedServices
+        : serviceId
+          ? [{ id: serviceId, quantity: 1 }]
+          : [];
+
+      const dedupedQty = new Map<string, number>();
+      for (const entry of rawSelected) {
+        if (!entry || typeof entry !== "object") continue;
+        const sid = typeof entry.id === "string" ? entry.id.trim() : "";
+        const qty = Number(entry.quantity ?? 1);
+        if (!sid || !Number.isInteger(qty) || qty < 1) continue;
+        if (!dedupedQty.has(sid)) {
+          dedupedQty.set(sid, qty);
+        }
+      }
+
+      type OwnerBookedSnapshot = {
+        id: string;
+        category_id: string | null;
+        name: string;
+        quantity: number;
+        price: number | null;
+        pricing_mode: "fixed" | "quantity";
+        price_unit: string | null;
+        duration_minutes: number;
+        duration_mode: "fixed" | "per_unit";
+      };
+
+      const bookedSnapshots: OwnerBookedSnapshot[] = [];
+      let durationMinutes = 0;
+
+      if (activeServices.length > 0) {
+        if (dedupedQty.size === 0) {
+          return fail("請至少選擇一個預約服務項目");
+        }
+
+        const countByCat = new Map<string, number>();
+        for (const [sid, qty] of dedupedQty.entries()) {
+          const svc = svcMap.get(sid);
+          if (!svc) {
+            return fail("所選的預約項目不存在或已下架，請重新整理頁面");
+          }
+          const pricingMode =
+            svc.pricing_mode === "quantity" ? "quantity" : "fixed";
+          const maxQty =
+            svc.max_quantity && svc.max_quantity >= 1 ? svc.max_quantity : 10;
+          if (pricingMode === "fixed" && qty !== 1) {
+            return fail(`「${svc.name}」為單次計價項目，不可重複計費`);
+          }
+          if (pricingMode === "quantity" && qty > maxQty) {
+            return fail(
+              `「${svc.name}」最多可選擇 ${maxQty} ${svc.price_unit || "個"}`,
+            );
+          }
+          const durationMode =
+            pricingMode === "quantity" && svc.duration_mode === "per_unit"
+              ? "per_unit"
+              : "fixed";
+          const itemDuration =
+            durationMode === "per_unit"
+              ? svc.duration_minutes * qty
+              : svc.duration_minutes;
+          durationMinutes += itemDuration;
+
+          const cid = svc.category_id || "";
+          if (cid) {
+            countByCat.set(cid, (countByCat.get(cid) || 0) + 1);
+          }
+
+          bookedSnapshots.push({
+            id: svc.id,
+            category_id: svc.category_id ?? null,
+            name: svc.name,
+            quantity: qty,
+            price: svc.price ?? null,
+            pricing_mode: pricingMode,
+            price_unit: svc.price_unit ?? null,
+            duration_minutes: svc.duration_minutes,
+            duration_mode: durationMode,
+          });
+        }
+
+        let parsedRules: {
+          id: string;
+          name: string;
+          category_ids: string[];
+          required: boolean;
+        }[] = [];
+        try {
+          const rawRules = JSON.parse(shop.category_rules || "[]");
+          if (Array.isArray(rawRules)) {
+            parsedRules = rawRules.filter(
+              (r) =>
+                r &&
+                typeof r === "object" &&
+                Array.isArray(r.category_ids) &&
+                r.category_ids.length >= 2,
+            );
+          }
+        } catch {}
+
+        const ruledCatIds = new Set<string>();
+        for (const rule of parsedRules) {
+          let groupTotal = 0;
+          for (const cid of rule.category_ids) {
+            if (!catMap.has(cid)) continue;
+            ruledCatIds.add(cid);
+            groupTotal += countByCat.get(cid) || 0;
+          }
+          if (groupTotal > 1) {
+            return fail(
+              `「${rule.name || "跨類別限制"}」合計最多只能選擇一個項目`,
+            );
+          }
+          if (rule.required && groupTotal === 0) {
+            return fail(`請從「${rule.name || "必選群組"}」中選擇一項服務`);
+          }
+        }
+
+        for (const cat of activeCats) {
+          if (ruledCatIds.has(cat.id)) continue;
+          const cnt = countByCat.get(cat.id) || 0;
+          if (cat.selection_mode !== "multiple" && cnt > 1) {
+            return fail(`「${cat.name}」最多只能選擇一個項目`);
+          }
+          if (cat.is_required && cnt === 0) {
+            return fail(`請先選擇「${cat.name}」的服務項目`);
+          }
+        }
+
+        for (const snap of bookedSnapshots) {
+          if (!snap.category_id) continue;
+          const cat = catMap.get(snap.category_id);
+          if (!cat || !cat.requires_category_ids) continue;
+          try {
+            const reqIds = JSON.parse(cat.requires_category_ids);
+            if (Array.isArray(reqIds) && reqIds.length > 0) {
+              const validReqIds = reqIds.filter(
+                (id: unknown): id is string =>
+                  typeof id === "string" && catMap.has(id),
+              );
+              if (
+                validReqIds.length > 0 &&
+                !validReqIds.some((rid) => (countByCat.get(rid) || 0) > 0)
+              ) {
+                return fail(`「${snap.name}」須先選擇適用的主要服務項目`);
+              }
+            }
+          } catch {}
+        }
+
+        if (durationMinutes <= 0) {
+          return fail(
+            "所選項目總時長尚未設定，無法計算預約空檔，請加選主要服務",
+          );
+        }
+      } else {
+        durationMinutes = interval;
+      }
+
+      const startMins = timeToMinutes(time);
+      const effectiveDuration = Math.max(interval, durationMinutes);
+      const endMins = startMins + effectiveDuration;
+      if (endMins > 24 * 60) {
+        return fail("此時段會超過當日範圍，請選擇較早的時間", 409);
+      }
+      const endTime = endMins === 24 * 60 ? "24:00" : minutesToTime(endMins);
+
+      const existingInRange = await db()
+        .prepare(
+          "SELECT id, time, status FROM slots WHERE shop_id = ? AND date = ? AND time >= ? AND time < ?",
+        )
+        .bind(shop.id, date, time, endTime)
+        .all<{ id: string; time: string; status: string }>();
+
+      const existingByTime = new Map<string, { id: string; status: string }>();
+      for (const row of existingInRange.results) {
+        if (
+          row.status === "booked" ||
+          row.status === "pending" ||
+          row.status === "blocked"
+        ) {
+          return fail("此時段與其他預約重疊，請改選其他時間", 409);
+        }
+        existingByTime.set(row.time, { id: row.id, status: row.status });
+      }
+
+      const primaryServiceId = bookedSnapshots[0]?.id || serviceId || null;
+      const serviceIdsJson = bookedSnapshots.length
+        ? JSON.stringify(bookedSnapshots)
+        : null;
+      const bookingId = crypto.randomUUID();
+      const nowTs = Date.now();
+      const existingStart = existingByTime.get(time);
+      const mainSlotId = existingStart ? existingStart.id : crypto.randomUUID();
+
+      const stmts = [];
+      if (existingStart) {
+        stmts.push(
+          db()
+            .prepare(
+              "UPDATE slots SET status = 'booked', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, blocked_by_slot_id = NULL, updated = ? WHERE id = ? AND shop_id = ?",
+            )
+            .bind(
+              name,
+              phone || null,
+              note || null,
+              bookingId,
+              primaryServiceId,
+              serviceIdsJson,
+              nowTs,
+              mainSlotId,
+              shop.id,
+            ),
+        );
+      } else {
+        stmts.push(
+          db()
+            .prepare(
+              "INSERT INTO slots (id, shop_id, date, time, status, customer, phone, note, booking_id, service_id, service_ids, manual, updated) VALUES (?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?, ?, 0, ?)",
+            )
+            .bind(
+              mainSlotId,
+              shop.id,
+              date,
+              time,
+              name,
+              phone || null,
+              note || null,
+              bookingId,
+              primaryServiceId,
+              serviceIdsJson,
+              nowTs,
+            ),
+        );
+      }
+
+      for (let m = startMins + interval; m < endMins; m += interval) {
+        const t = minutesToTime(m);
+        const existingChild = existingByTime.get(t);
+        if (existingChild) {
+          stmts.push(
+            db()
+              .prepare(
+                "UPDATE slots SET status = 'blocked', blocked_by_slot_id = ?, updated = ? WHERE id = ? AND shop_id = ?",
+              )
+              .bind(mainSlotId, nowTs, existingChild.id, shop.id),
+          );
+        } else {
+          stmts.push(
+            db()
+              .prepare(
+                "INSERT INTO slots (id, shop_id, date, time, status, blocked_by_slot_id, manual, updated) VALUES (?, ?, ?, ?, 'blocked', ?, 0, ?)",
+              )
+              .bind(
+                crypto.randomUUID(),
+                shop.id,
+                date,
+                t,
+                mainSlotId,
+                nowTs,
+              ),
+          );
+        }
+      }
+
+      await db().batch(stmts);
+      return Response.json({ ok: true, slotId: mainSlotId, bookingId });
+    }
+
     if (b.action === "close_range") {
       const date = String(b.date || "");
       if (!validDate(date)) return fail("日期不正確");

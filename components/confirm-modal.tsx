@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Trash2 } from 'lucide-react';
 
@@ -27,6 +27,38 @@ export function ConfirmModal({
 }: ConfirmModalProps) {
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPaddingRight = body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    const preventScroll = (e: Event) => {
+      e.preventDefault();
+    };
+    const el = backdropRef.current;
+    el?.addEventListener('wheel', preventScroll, { passive: false });
+    el?.addEventListener('touchmove', preventScroll, { passive: false });
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.paddingRight = prevBodyPaddingRight;
+      el?.removeEventListener('wheel', preventScroll);
+      el?.removeEventListener('touchmove', preventScroll);
+    };
+  }, [open, mounted]);
 
   useEffect(() => {
     if (open) {
@@ -58,6 +90,7 @@ export function ConfirmModal({
 
   return createPortal(
     <div
+      ref={backdropRef}
       className={`fx-modal-backdrop ${visible ? 'is-visible' : ''}`}
       role="presentation"
       onClick={(e) => {

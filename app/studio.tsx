@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   CalendarDays,
   Clock3,
@@ -45,9 +45,15 @@ import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
 import { StudioNav } from '@/components/studio-nav';
+import { ConfirmModal } from '@/components/confirm-modal';
+import {
+  UnsavedChangesModal,
+  type UnsavedGuardEntry,
+} from '@/components/unsaved-changes-modal';
 import {
   ServicesSettingsCard,
   parseCategoryRules,
+  type CategoryRule,
   type StudioCategoryRecord,
   type StudioServiceRecord,
 } from '@/components/services-settings-card';
@@ -683,6 +689,9 @@ function Calendar({
   serviceDuration = 0,
   slotInterval = 15,
   minBookableDate,
+  rangeMode = false,
+  rangeStart = null,
+  rangeEnd = null,
 }: {
   month: string;
   slots: Slot[];
@@ -692,11 +701,20 @@ function Calendar({
   serviceDuration?: number;
   slotInterval?: number;
   minBookableDate?: string;
+  rangeMode?: boolean;
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
 }) {
   const now = twNow();
   const today = dateNow();
   return (
-    <div className={'calendar ' + (customer ? 'customer-calendar' : '')}>
+    <div
+      className={
+        'calendar ' +
+        (customer ? 'customer-calendar ' : '') +
+        (rangeMode ? 'is-range-mode' : '')
+      }
+    >
       <div className="weekdays">
         {weekdays.map((d) => (
           <span key={d}>週{d}</span>
@@ -748,18 +766,40 @@ function Calendar({
               })),
             ];
 
+            const isRangeStart = Boolean(
+              rangeMode && rangeStart && d === rangeStart,
+            );
+            const isRangeEnd = Boolean(rangeMode && rangeEnd && d === rangeEnd);
+            const isInRange = Boolean(
+              rangeMode &&
+                rangeStart &&
+                rangeEnd &&
+                d >= rangeStart &&
+                d <= rangeEnd,
+            );
+            const isRangeDisabled = Boolean(rangeMode && d < today);
+
             return (
               <button
                 type="button"
                 key={d}
-                className={`day ${d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}`}
+                disabled={isRangeDisabled}
+                className={`day ${!rangeMode && d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${d < today ? 'past' : ''} ${isInRange ? 'is-in-range' : ''} ${isRangeStart ? 'is-range-start' : ''} ${isRangeEnd ? 'is-range-end' : ''}`}
                 onClick={() => onSelect(d)}
                 aria-label={`${d}，${bookedList.length} 筆已預約`}
-                aria-pressed={d === selected}
+                aria-pressed={rangeMode ? isInRange || isRangeStart : d === selected}
               >
                 <span className="day-number">
                   <b>{Number(d.slice(8))}</b>
-                  {d === today && <i>今天</i>}
+                  {isRangeStart && isRangeEnd ? (
+                    <i className="range-tag">起迄</i>
+                  ) : isRangeStart ? (
+                    <i className="range-tag">起</i>
+                  ) : isRangeEnd ? (
+                    <i className="range-tag">迄</i>
+                  ) : (
+                    d === today && <i>今天</i>
+                  )}
                 </span>
                 <div className="day-slots">
                   {allForDay.length === 0 ? (
@@ -1000,6 +1040,7 @@ function BusinessHoursCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   shop: Shop;
   busy: boolean;
@@ -1008,14 +1049,61 @@ function BusinessHoursCard({
     open_time: string;
     close_time: string;
     slot_interval: number;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
-  const [openDays, setOpenDays] = useState<number[]>(() =>
-    parseOpenDays(shop.open_days),
-  );
-  const [openTime, setOpenTime] = useState(shop.open_time || '09:00');
-  const [closeTime, setCloseTime] = useState(shop.close_time || '17:00');
-  const [interval, setInterval] = useState(shop.slot_interval || 15);
+  const savedOpenDays = parseOpenDays(shop.open_days);
+  const savedOpenTime = shop.open_time || '09:00';
+  const savedCloseTime = shop.close_time || '17:00';
+  const savedInterval = shop.slot_interval || 15;
+
+  const [openDays, setOpenDays] = useState<number[]>(() => savedOpenDays);
+  const [openTime, setOpenTime] = useState(savedOpenTime);
+  const [closeTime, setCloseTime] = useState(savedCloseTime);
+  const [interval, setInterval] = useState(savedInterval);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () => {
+      const a = [...openDays].sort((x, y) => x - y).join(',');
+      const b = [...savedOpenDays].sort((x, y) => x - y).join(',');
+      return (
+        a !== b ||
+        openTime !== savedOpenTime ||
+        closeTime !== savedCloseTime ||
+        interval !== savedInterval
+      );
+    },
+    save: async () => {
+      const res = await onSave({
+        open_days: openDays,
+        open_time: openTime,
+        close_time: closeTime,
+        slot_interval: interval,
+      });
+      return res !== false;
+    },
+    discard: () => {
+      setOpenDays(savedOpenDays);
+      setOpenTime(savedOpenTime);
+      setCloseTime(savedCloseTime);
+      setInterval(savedInterval);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   const timeOptions = Array.from({ length: 36 }, (_, i) => {
     const mins = 6 * 60 + i * 30;
@@ -1116,6 +1204,7 @@ function AutoOpenCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
 }: {
   shop: Shop;
   busy: boolean;
@@ -1123,14 +1212,16 @@ function AutoOpenCard({
     auto_open_enabled: boolean;
     auto_open_day: number;
     min_advance_days: number;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
-  const [enabled, setEnabled] = useState(!!shop.auto_open_enabled);
-  const [day, setDay] = useState(
+  const savedEnabled = !!shop.auto_open_enabled;
+  const savedDay =
     shop.auto_open_day && shop.auto_open_day >= 1 && shop.auto_open_day <= 31
       ? shop.auto_open_day
-      : 20,
-  );
+      : 20;
+  const [enabled, setEnabled] = useState(savedEnabled);
+  const [day, setDay] = useState(savedDay);
   const initialAdvanceDays =
     typeof shop.min_advance_days === 'number' &&
     shop.min_advance_days >= 0 &&
@@ -1149,6 +1240,44 @@ function AutoOpenCard({
   const [useCustomAdvance, setUseCustomAdvance] = useState(
     !advancePresets.some((p) => p.days === initialAdvanceDays),
   );
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      enabled !== savedEnabled ||
+      (enabled && day !== savedDay) ||
+      minAdvanceDays !== initialAdvanceDays,
+    save: async () => {
+      const res = await onSave({
+        auto_open_enabled: enabled,
+        auto_open_day: day,
+        min_advance_days: minAdvanceDays,
+      });
+      return res !== false;
+    },
+    discard: () => {
+      setEnabled(savedEnabled);
+      setDay(savedDay);
+      setMinAdvanceDays(initialAdvanceDays);
+      setUseCustomAdvance(
+        !advancePresets.some((p) => p.days === initialAdvanceDays),
+      );
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
   const wheelRef = useRef<HTMLDivElement>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ITEM_HEIGHT = 38;
@@ -1448,26 +1577,49 @@ function buildTimelineTicks(baseStart: number, baseEnd: number): string[] {
 function DayScheduleContent({
   selected,
   selectedSlots,
+  categories,
   services,
+  categoryRules,
   openTime,
   closeTime,
   slotInterval,
   busy,
+  rebookDraft,
+  onClearRebookDraft,
+  onStartRebook,
+  onCopyConfirmMessage,
+  onOwnerBook,
   onSaveSchedule,
   onCancelBooking,
+  onRegisterGuard,
 }: {
   selected: string;
   selectedSlots: Slot[];
+  categories: ServiceCategory[];
   services: ServiceItem[];
+  categoryRules: CategoryRule[];
   openTime: string;
   closeTime: string;
   slotInterval: number;
   busy: boolean;
+  rebookDraft: { name: string; phone: string } | null;
+  onClearRebookDraft: () => void;
+  onStartRebook: (draft: { name: string; phone: string }) => void;
+  onCopyConfirmMessage: (slot: Slot) => void;
+  onOwnerBook: (payload: {
+    date: string;
+    time: string;
+    name: string;
+    phone: string;
+    note: string;
+    selectedServices: { id: string; quantity: number }[];
+  }) => Promise<boolean>;
   onSaveSchedule: (payload: {
     mode: 'open_all' | 'custom' | 'closed_all';
     ranges: { start: string; end: string }[];
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
   onCancelBooking: (slotId: string) => void;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const safeInterval = slotInterval > 0 ? slotInterval : 15;
   const baseStart = timeToMinutes(openTime || '09:00');
@@ -1550,6 +1702,16 @@ function DayScheduleContent({
 
   const syncKey = `${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${openTime}:${closeTime}:${safeInterval}`;
   const [panelTab, setPanelTab] = useState<'schedule' | 'bookings'>('schedule');
+  const [bookingMode, setBookingMode] = useState(false);
+  const [bookSelection, setBookSelection] = useState<Record<string, number>>(
+    {},
+  );
+  const [bookTime, setBookTime] = useState('');
+  const [bookName, setBookName] = useState('');
+  const [bookPhone, setBookPhone] = useState('');
+  const [bookNote, setBookNote] = useState('');
+  const [bookError, setBookError] = useState('');
+  const [lastSelectedDate, setLastSelectedDate] = useState(selected);
   const [lastSyncKey, setLastSyncKey] = useState(syncKey);
   const [mode, setMode] = useState<'open_all' | 'custom' | 'closed_all'>(
     () => deriveInitialState().mode,
@@ -1558,11 +1720,127 @@ function DayScheduleContent({
     () => deriveInitialState().ranges,
   );
 
+  if (selected !== lastSelectedDate) {
+    setLastSelectedDate(selected);
+    setBookingMode(false);
+    setBookTime('');
+    setBookError('');
+    if (rebookDraft) {
+      setPanelTab('bookings');
+    }
+  }
+
   if (syncKey !== lastSyncKey) {
     const next = deriveInitialState();
     setLastSyncKey(syncKey);
     setMode(next.mode);
     setRanges(next.ranges);
+  }
+
+  const bookEval = useMemo(
+    () =>
+      evaluateCustomerSelection(
+        bookSelection,
+        categories,
+        services,
+        categoryRules,
+      ),
+    [bookSelection, categories, services, categoryRules],
+  );
+
+  const neededBookDuration =
+    services.length > 0
+      ? Math.max(safeInterval, bookEval.totalDuration)
+      : safeInterval;
+
+  const ownerTimeOptions = useMemo(() => {
+    if (isPastDate) return [];
+    const statusByTime = new Map<string, string>();
+    for (const s of selectedSlots) {
+      statusByTime.set(s.time, s.status);
+    }
+    const opts: { time: string; isOpen: boolean }[] = [];
+    const lastStart = Math.min(24 * 60 - neededBookDuration, baseEnd - safeInterval);
+    for (let m = baseStart; m <= lastStart; m += safeInterval) {
+      if (m + neededBookDuration > 24 * 60) continue;
+      let hasConflict = false;
+      let allOpen = true;
+      for (let step = m; step < m + neededBookDuration; step += safeInterval) {
+        const st = statusByTime.get(minutesToTime(step));
+        if (st === 'booked' || st === 'pending' || st === 'blocked') {
+          hasConflict = true;
+          break;
+        }
+        if (st !== 'open') {
+          allOpen = false;
+        }
+      }
+      if (!hasConflict) {
+        opts.push({ time: minutesToTime(m), isOpen: allOpen });
+      }
+    }
+    return opts;
+  }, [isPastDate, selectedSlots, neededBookDuration, baseStart, baseEnd, safeInterval]);
+
+  const canPickBookTime =
+    services.length === 0 || bookEval.canProceed;
+  const effectiveBookTime = ownerTimeOptions.some((o) => o.time === bookTime)
+    ? bookTime
+    : '';
+  const hasUnopenedOptions = ownerTimeOptions.some((o) => !o.isOpen);
+
+  function openOwnerBookingForm() {
+    setBookError('');
+    setBookTime('');
+    if (rebookDraft) {
+      setBookName(rebookDraft.name);
+      setBookPhone(rebookDraft.phone);
+    } else {
+      setBookName('');
+      setBookPhone('');
+    }
+    setBookNote('');
+    setBookingMode(true);
+  }
+
+  async function submitOwnerBooking(e: React.FormEvent) {
+    e.preventDefault();
+    setBookError('');
+    if (services.length > 0 && !bookEval.canProceed) {
+      setBookError(bookEval.missingMessage || '請先選擇預約項目');
+      return;
+    }
+    if (!effectiveBookTime) {
+      setBookError('請選擇預約時間');
+      return;
+    }
+    const trimmedName = bookName.trim();
+    if (!trimmedName) {
+      setBookError('請填寫客人姓名');
+      return;
+    }
+    const selectedList = Object.entries(bookSelection)
+      .filter(([, qty]) => qty > 0)
+      .map(([id, quantity]) => ({ id, quantity }));
+
+    const ok = await onOwnerBook({
+      date: selected,
+      time: effectiveBookTime,
+      name: trimmedName,
+      phone: bookPhone.trim(),
+      note: bookNote.trim(),
+      selectedServices: selectedList,
+    });
+    if (ok) {
+      setBookSelection({});
+      setBookTime('');
+      setBookName('');
+      setBookPhone('');
+      setBookNote('');
+      setBookError('');
+      setBookingMode(false);
+      onClearRebookDraft();
+    }
   }
 
   const timeOptions: number[] = [];
@@ -1605,6 +1883,60 @@ function DayScheduleContent({
   ].sort((a, b) => a.start - b.start);
 
   const ticks = buildTimelineTicks(baseStart, baseEnd);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () => {
+      if (isPastDate) return false;
+      const init = deriveInitialState();
+      if (mode !== init.mode) return true;
+      if (mode === 'custom') {
+        const initIntervals = mergeMinuteIntervals(
+          init.ranges.map((r) => [
+            Math.max(baseStart, r.start),
+            Math.min(baseEnd, r.end),
+          ]),
+        );
+        if (initIntervals.length !== effectiveOpenIntervals.length) return true;
+        return initIntervals.some(
+          ([s, e], idx) =>
+            effectiveOpenIntervals[idx]?.[0] !== s ||
+            effectiveOpenIntervals[idx]?.[1] !== e,
+        );
+      }
+      return false;
+    },
+    save: async () => {
+      if (isPastDate) return true;
+      const res = await onSaveSchedule({
+        mode,
+        ranges: effectiveOpenIntervals.map(([s, e]) => ({
+          start: minutesToTime(s),
+          end: e >= 24 * 60 ? '23:59' : minutesToTime(e),
+        })),
+      });
+      return res !== false;
+    },
+    discard: () => {
+      const init = deriveInitialState();
+      setMode(init.mode);
+      setRanges(init.ranges);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   function addCustomRange() {
     if (ranges.length >= 6) return;
@@ -1689,43 +2021,36 @@ function DayScheduleContent({
                     <div className="day-range-card" key={r.id}>
                       <div className="day-range-field">
                         <span>開始時間</span>
-                        <div className="day-time-select-wrap">
-                          <select
-                            aria-label="開始時間"
-                            value={r.start}
-                            disabled={isPastDate || busy}
-                            onChange={(e) => {
-                              const nextStart = Number(e.target.value);
-                              setRanges((prev) =>
-                                prev.map((item) =>
-                                  item.id === r.id
-                                    ? {
-                                        ...item,
-                                        start: nextStart,
-                                        end:
-                                          item.end <= nextStart
-                                            ? Math.min(
-                                                baseEnd,
-                                                nextStart + safeInterval,
-                                              )
-                                            : item.end,
-                                      }
-                                    : item,
-                                ),
-                              );
-                            }}
-                          >
-                            {startChoices.map((m) => (
-                              <option key={m} value={m}>
-                                {minutesToTime(m)}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown
-                            size={14}
-                            className="day-time-select-ico"
-                          />
-                        </div>
+                        <RevealSelect
+                          compact
+                          className="day-time-reveal-select"
+                          ariaLabel="開始時間"
+                          value={r.start}
+                          disabled={isPastDate || busy}
+                          options={startChoices.map((m) => ({
+                            value: m,
+                            label: minutesToTime(m),
+                          }))}
+                          onChange={(nextStart) => {
+                            setRanges((prev) =>
+                              prev.map((item) =>
+                                item.id === r.id
+                                  ? {
+                                      ...item,
+                                      start: nextStart,
+                                      end:
+                                        item.end <= nextStart
+                                          ? Math.min(
+                                              baseEnd,
+                                              nextStart + safeInterval,
+                                            )
+                                          : item.end,
+                                    }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
                       </div>
 
                       <span className="day-range-dash" aria-hidden="true">
@@ -1734,33 +2059,26 @@ function DayScheduleContent({
 
                       <div className="day-range-field">
                         <span>結束時間</span>
-                        <div className="day-time-select-wrap">
-                          <select
-                            aria-label="結束時間"
-                            value={r.end}
-                            disabled={isPastDate || busy}
-                            onChange={(e) => {
-                              const nextEnd = Number(e.target.value);
-                              setRanges((prev) =>
-                                prev.map((item) =>
-                                  item.id === r.id
-                                    ? { ...item, end: nextEnd }
-                                    : item,
-                                ),
-                              );
-                            }}
-                          >
-                            {endChoices.map((m) => (
-                              <option key={m} value={m}>
-                                {m >= 24 * 60 ? '24:00' : minutesToTime(m)}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown
-                            size={14}
-                            className="day-time-select-ico"
-                          />
-                        </div>
+                        <RevealSelect
+                          compact
+                          className="day-time-reveal-select"
+                          ariaLabel="結束時間"
+                          value={r.end}
+                          disabled={isPastDate || busy}
+                          options={endChoices.map((m) => ({
+                            value: m,
+                            label: m >= 24 * 60 ? '24:00' : minutesToTime(m),
+                          }))}
+                          onChange={(nextEnd) => {
+                            setRanges((prev) =>
+                              prev.map((item) =>
+                                item.id === r.id
+                                  ? { ...item, end: nextEnd }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        />
                       </div>
 
                       <button
@@ -1869,45 +2187,618 @@ function DayScheduleContent({
             {busy ? '儲存中…' : '確認並儲存'}
           </button>
         </div>
-      ) : bookedSlots.length > 0 ? (
-        <div className="day-booked-list">
-          {bookedSlots.map((s) => {
-            const bookedSummary = formatBookedSlotSummary(s, services);
-            return (
-              <div className="day-booked-card" key={s.id}>
-                <div className="day-booked-head">
-                  <strong>{s.time}</strong>
-                  <button
-                    type="button"
-                    className="text-btn"
-                    disabled={busy}
-                    onClick={() => onCancelBooking(s.id)}
-                  >
-                    取消預約
-                  </button>
-                </div>
-                <div className="day-booked-meta">
-                  <b>{s.customer || '貴賓'}</b>
-                  {s.phone && <span>{s.phone}</span>}
-                  {bookedSummary && (
-                    <em>
-                      {bookedSummary.label}
-                      {bookedSummary.duration > 0
-                        ? ` · ${formatDuration(bookedSummary.duration)}`
-                        : ''}
-                    </em>
-                  )}
-                </div>
+      ) : bookingMode ? (
+        <form className="owner-book-form" onSubmit={submitOwnerBooking}>
+          <div className="owner-book-header">
+            <button
+              type="button"
+              className="owner-book-back"
+              onClick={() => {
+                setBookingMode(false);
+                setBookError('');
+              }}
+            >
+              <ChevronLeft size={16} />
+              返回當日預約
+            </button>
+            <strong className="owner-book-title">新增客人預約</strong>
+          </div>
+
+          {services.length > 0 && (
+            <div className="owner-book-section">
+              <h3 className="day-section-title">1. 選擇預約項目</h3>
+              <CustomerServicePicker
+                categories={categories}
+                services={services}
+                rules={categoryRules}
+                selection={bookSelection}
+                showPrice={true}
+                showDuration={true}
+                onChangeSelection={(next) => {
+                  setBookSelection(next);
+                  setBookError('');
+                }}
+              />
+            </div>
+          )}
+
+          {canPickBookTime && (
+            <div className="owner-book-section">
+              <div className="owner-book-section-head">
+                <h3 className="day-section-title">
+                  {services.length > 0 ? '2. 選擇預約時間' : '1. 選擇預約時間'}
+                </h3>
+                {services.length > 0 && bookEval.totalDuration > 0 && (
+                  <span className="owner-book-dur-tag">
+                    需 {formatDuration(bookEval.totalDuration)}
+                  </span>
+                )}
               </div>
-            );
-          })}
-        </div>
+              {ownerTimeOptions.length > 0 ? (
+                <>
+                  <div className="owner-time-grid">
+                    {ownerTimeOptions.map((opt) => {
+                      const active = effectiveBookTime === opt.time;
+                      return (
+                        <button
+                          key={opt.time}
+                          type="button"
+                          className={`owner-time-pill ${active ? 'active' : ''} ${!opt.isOpen ? 'is-unopened' : ''}`}
+                          onClick={() => {
+                            setBookTime(opt.time);
+                            setBookError('');
+                          }}
+                        >
+                          {opt.time}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {hasUnopenedOptions && (
+                    <p className="owner-book-hint">
+                      虛線時段為尚未對外開放時間，登記後僅鎖定此筆預約，不會開放其他時段。
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="owner-book-empty-time">
+                  當天營業時間內沒有足夠的不撞期空檔。
+                </p>
+              )}
+            </div>
+          )}
+
+          {canPickBookTime && effectiveBookTime && (
+            <div className="owner-book-section">
+              <h3 className="day-section-title">
+                {services.length > 0 ? '3. 客人資料' : '2. 客人資料'}
+              </h3>
+              <div className="owner-book-fields">
+                <label className="owner-book-field">
+                  <span>客人姓名 *</span>
+                  <input
+                    type="text"
+                    value={bookName}
+                    onChange={(e) => setBookName(e.target.value)}
+                    placeholder="輸入客人稱呼或姓名"
+                    maxLength={40}
+                    required
+                  />
+                </label>
+                <label className="owner-book-field">
+                  <span>聯絡方式（選填）</span>
+                  <input
+                    type="text"
+                    value={bookPhone}
+                    onChange={(e) => setBookPhone(e.target.value)}
+                    placeholder="手機號碼或 IG 帳號"
+                    maxLength={40}
+                  />
+                </label>
+                <label className="owner-book-field">
+                  <span>備註（選填）</span>
+                  <textarea
+                    rows={2}
+                    value={bookNote}
+                    onChange={(e) => setBookNote(e.target.value)}
+                    placeholder="款式需求或備註事項"
+                    maxLength={500}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {bookError && <p className="owner-book-error">{bookError}</p>}
+
+          <button
+            type="submit"
+            className="btn primary day-save-btn"
+            disabled={
+              busy ||
+              !canPickBookTime ||
+              !effectiveBookTime ||
+              !bookName.trim()
+            }
+          >
+            {busy ? '建立中…' : '確認建立預約'}
+          </button>
+        </form>
       ) : (
-        <div className="empty day-booked-empty">
-          <CalendarDays size={28} strokeWidth={1.2} />
-          <p>尚無已確認預約</p>
+        <div className="day-booked-wrap">
+          {rebookDraft && !isPastDate && (
+            <div className="owner-rebook-banner">
+              <span>
+                準備幫 <strong>{rebookDraft.name || '這位客人'}</strong> 預約下次
+              </span>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={onClearRebookDraft}
+              >
+                清除
+              </button>
+            </div>
+          )}
+
+          {!isPastDate && (
+            <button
+              type="button"
+              className="owner-add-booking-btn"
+              disabled={busy}
+              onClick={openOwnerBookingForm}
+            >
+              <Plus size={16} />
+              {rebookDraft
+                ? `幫 ${rebookDraft.name || '客人'} 預約這天`
+                : '新增客人預約'}
+            </button>
+          )}
+
+          {bookedSlots.length > 0 ? (
+            <div className="day-booked-list">
+              {bookedSlots.map((s) => {
+                const bookedSummary = formatBookedSlotSummary(s, services);
+                return (
+                  <div className="day-booked-card" key={s.id}>
+                    <div className="day-booked-head">
+                      <strong>{s.time}</strong>
+                      <div className="day-booked-actions">
+                        <button
+                          type="button"
+                          className="text-btn day-booked-action-btn"
+                          disabled={busy}
+                          onClick={() => onCopyConfirmMessage(s)}
+                        >
+                          複製訊息
+                        </button>
+                        <button
+                          type="button"
+                          className="text-btn day-booked-action-btn"
+                          disabled={busy}
+                          onClick={() =>
+                            onStartRebook({
+                              name: s.customer || '',
+                              phone: s.phone || '',
+                            })
+                          }
+                        >
+                          預約下次
+                        </button>
+                        <button
+                          type="button"
+                          className="text-btn"
+                          disabled={busy}
+                          onClick={() => onCancelBooking(s.id)}
+                        >
+                          取消預約
+                        </button>
+                      </div>
+                    </div>
+                    <div className="day-booked-meta">
+                      <b>{s.customer || '貴賓'}</b>
+                      {s.phone && <span>{s.phone}</span>}
+                      {bookedSummary && (
+                        <em>
+                          {bookedSummary.label}
+                          {bookedSummary.duration > 0
+                            ? ` · ${formatDuration(bookedSummary.duration)}`
+                            : ''}
+                        </em>
+                      )}
+                      {s.note && (
+                        <small className="day-booked-note">{s.note}</small>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty day-booked-empty">
+              <CalendarDays size={28} strokeWidth={1.2} />
+              <p>尚無已確認預約</p>
+            </div>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+function countInclusiveDays(startDate: string, endDate: string): number {
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const diff =
+    new Date(ey, em - 1, ed).getTime() - new Date(sy, sm - 1, sd).getTime();
+  return Math.round(diff / 86400000) + 1;
+}
+
+function DateRangeSchedulePanel({
+  rangeStart,
+  rangeEnd,
+  openTime,
+  closeTime,
+  slotInterval,
+  busy,
+  onClearRange,
+  onExitRangeMode,
+  onApplyRange,
+}: {
+  rangeStart: string | null;
+  rangeEnd: string | null;
+  openTime: string;
+  closeTime: string;
+  slotInterval: number;
+  busy: boolean;
+  onClearRange: () => void;
+  onExitRangeMode: () => void;
+  onApplyRange: (payload: {
+    startDate: string;
+    endDate: string;
+    mode: 'open_all' | 'custom' | 'closed_all';
+    ranges: { start: string; end: string }[];
+  }) => Promise<boolean>;
+}) {
+  const safeInterval = slotInterval > 0 ? slotInterval : 15;
+  const baseStart = timeToMinutes(openTime || '09:00');
+  const baseEnd = Math.max(
+    baseStart + safeInterval,
+    timeToMinutes(closeTime || '17:00'),
+  );
+  const totalSpan = Math.max(safeInterval, baseEnd - baseStart);
+
+  const [mode, setMode] = useState<'open_all' | 'custom' | 'closed_all'>(
+    'custom',
+  );
+  const [ranges, setRanges] = useState<DayRange[]>(() => [
+    { id: 'rr-0', start: baseStart, end: baseEnd },
+  ]);
+
+  const timeOptions: number[] = [];
+  for (let m = baseStart; m <= baseEnd; m += safeInterval) {
+    timeOptions.push(m);
+  }
+  if (timeOptions[timeOptions.length - 1] !== baseEnd) {
+    timeOptions.push(baseEnd);
+  }
+
+  const effectiveOpenIntervals: Array<[number, number]> =
+    mode === 'open_all'
+      ? [[baseStart, baseEnd]]
+      : mode === 'closed_all'
+        ? []
+        : mergeMinuteIntervals(
+            ranges.map((r) => [
+              Math.max(baseStart, r.start),
+              Math.min(baseEnd, r.end),
+            ]),
+          );
+
+  const effectiveRestIntervals = computeComplementIntervals(
+    baseStart,
+    baseEnd,
+    effectiveOpenIntervals,
+  );
+
+  const timelineSegments = [
+    ...effectiveOpenIntervals.map(([s, e]) => ({
+      kind: 'open' as const,
+      start: s,
+      end: e,
+    })),
+    ...effectiveRestIntervals.map(([s, e]) => ({
+      kind: 'rest' as const,
+      start: s,
+      end: e,
+    })),
+  ].sort((a, b) => a.start - b.start);
+
+  const ticks = buildTimelineTicks(baseStart, baseEnd);
+  const hasFullRange = Boolean(rangeStart && rangeEnd);
+  const dayCount =
+    rangeStart && rangeEnd ? countInclusiveDays(rangeStart, rangeEnd) : 0;
+
+  function addCustomRange() {
+    if (ranges.length >= 6) return;
+    const restGaps = computeComplementIntervals(
+      baseStart,
+      baseEnd,
+      ranges.map((r) => [r.start, r.end]),
+    );
+    const bestGap = restGaps.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0];
+    const nextStart = bestGap ? bestGap[0] : baseStart;
+    const nextEnd = bestGap ? bestGap[1] : baseEnd;
+    setRanges((prev) => [
+      ...prev,
+      {
+        id: `rr-${Date.now()}-${prev.length}`,
+        start: nextStart,
+        end: Math.max(nextStart + safeInterval, nextEnd),
+      },
+    ]);
+  }
+
+  return (
+    <div className="day-schedule-panel range-schedule-panel">
+      <div className="day-panel-date-head">
+        <span className="range-panel-eyebrow">批量設定日期區間</span>
+        {hasFullRange && rangeStart && rangeEnd ? (
+          <>
+            <h2>
+              {rangeStart.slice(5).replace('-', '/')} —{' '}
+              {rangeEnd.slice(5).replace('-', '/')}
+            </h2>
+            <span className="day-panel-weekday">共 {dayCount} 天</span>
+          </>
+        ) : (
+          <>
+            <h2>
+              {rangeStart
+                ? `起點 ${rangeStart.slice(5).replace('-', '/')}`
+                : '尚未選擇日期'}
+            </h2>
+            <span className="day-panel-weekday">
+              {rangeStart
+                ? '請在月曆點選結束日期'
+                : '請在月曆依序點選起點與終點'}
+            </span>
+          </>
+        )}
+      </div>
+
+      <div className="day-adjust-wrap">
+        <div className="day-hours-banner">
+          <span className="day-hours-banner-label">預設營業時間</span>
+          <strong className="day-hours-banner-val">
+            {openTime} — {closeTime}
+          </strong>
+        </div>
+
+        <SlidingPillGroup
+          className="day-mode-tabs"
+          value={mode}
+          onChange={(nextMode) => {
+            setMode(nextMode);
+            if (nextMode === 'custom' && ranges.length === 0) {
+              setRanges([
+                { id: `rr-${Date.now()}`, start: baseStart, end: baseEnd },
+              ]);
+            }
+          }}
+          items={[
+            { key: 'open_all', content: '整天開放' },
+            { key: 'custom', content: '自訂時段' },
+            { key: 'closed_all', content: '整天休息' },
+          ]}
+        />
+
+        {mode === 'custom' && (
+          <div className="day-custom-section">
+            <h3 className="day-section-title">區間內每日開放時段</h3>
+            <div className="day-range-list">
+              {ranges.map((r) => {
+                const startChoices = timeOptions.filter((m) => m < baseEnd);
+                const endChoices = timeOptions.filter((m) => m > r.start);
+                return (
+                  <div className="day-range-card" key={r.id}>
+                    <div className="day-range-field">
+                      <span>開始時間</span>
+                      <RevealSelect
+                        compact
+                        className="day-time-reveal-select"
+                        ariaLabel="開始時間"
+                        value={r.start}
+                        disabled={busy}
+                        options={startChoices.map((m) => ({
+                          value: m,
+                          label: minutesToTime(m),
+                        }))}
+                        onChange={(nextStart) => {
+                          setRanges((prev) =>
+                            prev.map((item) =>
+                              item.id === r.id
+                                ? {
+                                    ...item,
+                                    start: nextStart,
+                                    end:
+                                      item.end <= nextStart
+                                        ? Math.min(
+                                            baseEnd,
+                                            nextStart + safeInterval,
+                                          )
+                                        : item.end,
+                                  }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+
+                    <span className="day-range-dash" aria-hidden="true">
+                      —
+                    </span>
+
+                    <div className="day-range-field">
+                      <span>結束時間</span>
+                      <RevealSelect
+                        compact
+                        className="day-time-reveal-select"
+                        ariaLabel="結束時間"
+                        value={r.end}
+                        disabled={busy}
+                        options={endChoices.map((m) => ({
+                          value: m,
+                          label: m >= 24 * 60 ? '24:00' : minutesToTime(m),
+                        }))}
+                        onChange={(nextEnd) => {
+                          setRanges((prev) =>
+                            prev.map((item) =>
+                              item.id === r.id
+                                ? { ...item, end: nextEnd }
+                                : item,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="day-range-del"
+                      aria-label="刪除此時段"
+                      disabled={ranges.length <= 1 || busy}
+                      onClick={() =>
+                        setRanges((prev) =>
+                          prev.filter((item) => item.id !== r.id),
+                        )
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="day-add-range-pill"
+              disabled={ranges.length >= 6 || busy}
+              onClick={addCustomRange}
+            >
+              <Plus size={15} />
+              新增時段
+            </button>
+
+            <p className="day-custom-hint">未設定的時段將自動關閉預約。</p>
+          </div>
+        )}
+
+        <div className="day-preview-section">
+          <h3 className="day-section-title">調整結果預覽</h3>
+          <div
+            className="day-timeline-bar"
+            role="img"
+            aria-label="區間每日開放與休息時段預覽長條圖"
+          >
+            {timelineSegments.map((seg, idx) => (
+              <span
+                key={`${seg.kind}-${idx}`}
+                className={`day-timeline-seg day-timeline-seg--${seg.kind}`}
+                style={{
+                  width: `${((seg.end - seg.start) / totalSpan) * 100}%`,
+                }}
+              />
+            ))}
+          </div>
+          <div className="day-timeline-ticks">
+            {ticks.map((tick, idx) => (
+              <span key={`${tick}-${idx}`}>{tick}</span>
+            ))}
+          </div>
+
+          <div className="day-preview-legend">
+            <div className="day-legend-row">
+              <span className="day-legend-label">
+                <i className="day-legend-dot day-legend-dot--open" />
+                開放時段
+              </span>
+              <strong className="day-legend-val day-legend-val--open">
+                {effectiveOpenIntervals.length
+                  ? effectiveOpenIntervals
+                      .map(([s, e]) => formatMinuteRange(s, e))
+                      .join('、')
+                  : '無'}
+              </strong>
+            </div>
+            <div className="day-legend-row">
+              <span className="day-legend-label">
+                <i className="day-legend-dot day-legend-dot--rest" />
+                休息時段
+              </span>
+              <strong className="day-legend-val day-legend-val--rest">
+                {effectiveRestIntervals.length
+                  ? effectiveRestIntervals
+                      .map(([s, e]) => formatMinuteRange(s, e))
+                      .join('、')
+                  : '無'}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <p className="range-safety-note">
+          若區間內已有客人的預約，系統會自動保留，不會取消或覆蓋。
+        </p>
+
+        <div className="range-panel-actions">
+          <button
+            type="button"
+            className="btn primary day-save-btn"
+            disabled={busy || !hasFullRange}
+            onClick={() => {
+              if (!rangeStart || !rangeEnd) return;
+              void onApplyRange({
+                startDate: rangeStart,
+                endDate: rangeEnd,
+                mode,
+                ranges: effectiveOpenIntervals.map(([s, e]) => ({
+                  start: minutesToTime(s),
+                  end: e >= 24 * 60 ? '23:59' : minutesToTime(e),
+                })),
+              });
+            }}
+          >
+            {busy
+              ? '套用中…'
+              : hasFullRange
+                ? `套用至 ${dayCount} 天`
+                : '請先在月曆選取區間'}
+          </button>
+          <div className="range-panel-sub-actions">
+            {rangeStart && (
+              <button
+                type="button"
+                className="text-btn"
+                disabled={busy}
+                onClick={onClearRange}
+              >
+                重選日期
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-btn"
+              disabled={busy}
+              onClick={onExitRangeMode}
+            >
+              結束區間設定
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1997,6 +2888,175 @@ export default function Studio({
   const timesSectionRef = useRef<HTMLDivElement>(null);
   const formSectionRef = useRef<HTMLFormElement>(null);
   const skipInitialThemeApplyRef = useRef(true);
+
+  const unsavedGuardsRef = useRef<Map<string, UnsavedGuardEntry>>(new Map());
+  const pendingLeaveRef = useRef<{
+    keys?: string[];
+    proceed: () => void | Promise<void>;
+  } | null>(null);
+  const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
+  const [unsavedSaving, setUnsavedSaving] = useState(false);
+  const [rebookDraft, setRebookDraft] = useState<{
+    name: string;
+    phone: string;
+  } | null>(null);
+  const [pendingCancelSlotId, setPendingCancelSlotId] = useState<
+    string | null
+  >(null);
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeStart, setRangeStart] = useState<string | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<string | null>(null);
+  const [mobileRangeSheetOpen, setMobileRangeSheetOpen] = useState(false);
+
+  const exitRangeMode = useCallback(() => {
+    setRangeMode(false);
+    setRangeStart(null);
+    setRangeEnd(null);
+    setMobileRangeSheetOpen(false);
+  }, []);
+
+  const handleRangePickDate = useCallback(
+    (d: string) => {
+      const todayStrLocal = dateNow();
+      if (d < todayStrLocal) {
+        setToast('已過去的日期無法調整');
+        return;
+      }
+      if (!rangeStart || (rangeStart && rangeEnd)) {
+        setRangeStart(d);
+        setRangeEnd(null);
+        return;
+      }
+      const s = d < rangeStart ? d : rangeStart;
+      const e = d < rangeStart ? rangeStart : d;
+      const count = countInclusiveDays(s, e);
+      if (count > 31) {
+        setToast('單次批量設定最多 31 天，請縮短日期區間');
+        return;
+      }
+      setRangeStart(s);
+      setRangeEnd(e);
+    },
+    [rangeStart, rangeEnd, setToast],
+  );
+
+  const registerUnsavedGuard = useCallback(
+    (key: string, entry: UnsavedGuardEntry | null) => {
+      if (entry) {
+        unsavedGuardsRef.current.set(key, entry);
+      } else {
+        unsavedGuardsRef.current.delete(key);
+      }
+    },
+    [],
+  );
+
+  const guardRegistrars = useMemo(
+    () => ({
+      theme: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('theme', entry),
+      profile: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('profile', entry),
+      hours: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('hours', entry),
+      autoOpen: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('auto-open', entry),
+      services: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('services', entry),
+      dayDesktop: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('day-schedule-desktop', entry),
+      dayMobile: (entry: UnsavedGuardEntry | null) =>
+        registerUnsavedGuard('day-schedule-mobile', entry),
+    }),
+    [registerUnsavedGuard],
+  );
+
+  const getDirtyGuards = useCallback((keys?: string[]) => {
+    const entries: UnsavedGuardEntry[] = [];
+    for (const [k, entry] of unsavedGuardsRef.current.entries()) {
+      if (keys && !keys.includes(k)) continue;
+      if (entry.isDirty()) entries.push(entry);
+    }
+    return entries;
+  }, []);
+
+  const guardLeave = useCallback(
+    (proceed: () => void | Promise<void>, keys?: string[]) => {
+      if (getDirtyGuards(keys).length === 0) {
+        void proceed();
+        return;
+      }
+      pendingLeaveRef.current = { keys, proceed };
+      setUnsavedModalOpen(true);
+    },
+    [getDirtyGuards],
+  );
+
+  const handleUnsavedContinueEditing = useCallback(() => {
+    if (unsavedSaving) return;
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+  }, [unsavedSaving]);
+
+  const handleUnsavedDiscardAndLeave = useCallback(() => {
+    if (unsavedSaving) return;
+    const pending = pendingLeaveRef.current;
+    if (pending) {
+      for (const entry of getDirtyGuards(pending.keys)) {
+        entry.discard();
+      }
+    }
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+    if (pending) {
+      void pending.proceed();
+    }
+  }, [unsavedSaving, getDirtyGuards]);
+
+  const handleUnsavedSaveAndLeave = useCallback(async () => {
+    if (unsavedSaving) return;
+    const pending = pendingLeaveRef.current;
+    if (!pending) {
+      setUnsavedModalOpen(false);
+      return;
+    }
+    const dirtyEntries = getDirtyGuards(pending.keys);
+    setUnsavedSaving(true);
+    let allSaved = true;
+    for (const entry of dirtyEntries) {
+      try {
+        const ok = await entry.save();
+        if (!ok) {
+          allSaved = false;
+          break;
+        }
+      } catch {
+        allSaved = false;
+        break;
+      }
+    }
+    setUnsavedSaving(false);
+    setUnsavedModalOpen(false);
+    pendingLeaveRef.current = null;
+    if (allSaved) {
+      await pending.proceed();
+    }
+  }, [unsavedSaving, getDirtyGuards]);
+
+  useEffect(() => {
+    if (customer || !signedIn) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      for (const entry of unsavedGuardsRef.current.values()) {
+        if (entry.isDirty()) {
+          e.preventDefault();
+          e.returnValue = '';
+          return;
+        }
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [customer, signedIn]);
 
   useEffect(() => {
     const scope = shopId || 'owner';
@@ -2795,6 +3855,15 @@ export default function Studio({
     { id: 'poster', name: '空檔製圖', icon: ImageIcon },
   ];
 
+  const performLogout = async () => {
+    await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    });
+    location.href = '/';
+  };
+
   return (
     <div className="app-shell">
       {notice}
@@ -2806,7 +3875,10 @@ export default function Studio({
             badge: n.id === 'requests' ? pending.length : undefined,
           }))}
           activeId={tab}
-          onSelect={setTab}
+          onSelect={(nextTab) => {
+            if (nextTab === tab) return;
+            guardLeave(() => setTab(nextTab));
+          }}
         />
         <div className="sidebar-others">
           <button type="button" onClick={copyLink}>
@@ -2819,14 +3891,7 @@ export default function Studio({
           </a>
           <button
             type="button"
-            onClick={async () => {
-              await fetch('/api/auth', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'logout' }),
-              });
-              location.href = '/';
-            }}
+            onClick={() => guardLeave(performLogout)}
           >
             <LogOut size={17} />
             登出帳號
@@ -2873,7 +3938,7 @@ export default function Studio({
                   className="stat-card"
                   onClick={() => {
                     setRequestFilter('pending');
-                    setTab('requests');
+                    guardLeave(() => setTab('requests'));
                   }}
                 >
                   <span className="stat-bar pink" aria-hidden="true" />
@@ -2894,11 +3959,16 @@ export default function Studio({
                   type="button"
                   className="stat-card"
                   onClick={() => {
-                    const curMonth = todayStr.slice(0, 7);
-                    if (month !== curMonth) {
-                      editMonth(curMonth);
-                    }
-                    setSelected(todayStr);
+                    guardLeave(
+                      () => {
+                        const curMonth = todayStr.slice(0, 7);
+                        if (month !== curMonth) {
+                          editMonth(curMonth);
+                        }
+                        setSelected(todayStr);
+                      },
+                      ['day-schedule-desktop', 'day-schedule-mobile'],
+                    );
                   }}
                 >
                   <span className="stat-bar green" aria-hidden="true" />
@@ -2916,15 +3986,43 @@ export default function Studio({
                 </button>
                 <PosterFlipCard
                   month={month}
-                  onOpen={() => setTab('poster')}
+                  onOpen={() => guardLeave(() => setTab('poster'))}
                 />
               </div>
 
               <div className="calendar-layout">
                 <section className="card calendar-card">
                   <div className="calendar-toolbar">
-                    <MonthSwitch month={month} setMonth={editMonth} />
+                    <MonthSwitch
+                      month={month}
+                      setMonth={(m) => {
+                        if (m === month) return;
+                        guardLeave(() => editMonth(m), [
+                          'day-schedule-desktop',
+                          'day-schedule-mobile',
+                        ]);
+                      }}
+                    />
                     <div className="toolbar-end">
+                      <button
+                        type="button"
+                        className={`btn range-mode-btn ${rangeMode ? 'is-active' : ''}`}
+                        disabled={busy}
+                        onClick={() => {
+                          if (rangeMode) {
+                            exitRangeMode();
+                          } else {
+                            guardLeave(() => {
+                              setOwnerDaySheetOpen(false);
+                              setRangeMode(true);
+                              setRangeStart(null);
+                              setRangeEnd(null);
+                            }, ['day-schedule-desktop', 'day-schedule-mobile']);
+                          }
+                        }}
+                      >
+                        {rangeMode ? '結束區間設定' : '設定日期區間'}
+                      </button>
                       <button
                         type="button"
                         className="btn primary apply-hours-btn"
@@ -2940,32 +4038,135 @@ export default function Studio({
                       </button>
                     </div>
                   </div>
+                  {rangeMode && (
+                    <div className="calendar-range-banner">
+                      <span>
+                        {!rangeStart
+                          ? '請在月曆點選「開始日期」'
+                          : !rangeEnd
+                            ? `已選起點 ${formatShortMonthDay(rangeStart)}，請再點選「結束日期」（可切換月份跨月選取）`
+                            : `已選區間 ${formatShortMonthDay(rangeStart)} ～ ${formatShortMonthDay(rangeEnd)}（共 ${countInclusiveDays(rangeStart, rangeEnd)} 天）`}
+                      </span>
+                      <div className="calendar-range-banner-actions">
+                        {rangeStart && (
+                          <button
+                            type="button"
+                            className="text-btn"
+                            onClick={() => {
+                              setRangeStart(null);
+                              setRangeEnd(null);
+                            }}
+                          >
+                            重選
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-btn"
+                          onClick={exitRangeMode}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <Calendar
                     month={month}
                     slots={slots}
                     selected={selected}
                     slotInterval={slotInterval}
+                    rangeMode={rangeMode}
+                    rangeStart={rangeStart}
+                    rangeEnd={rangeEnd}
                     onSelect={(d) => {
-                      setSelected(d);
-                      if (
-                        typeof window !== 'undefined' &&
-                        window.innerWidth <= 1000
-                      ) {
-                        setOwnerDaySheetOpen(true);
+                      if (rangeMode) {
+                        handleRangePickDate(d);
+                        return;
+                      }
+                      const openSelected = () => {
+                        setSelected(d);
+                        if (
+                          typeof window !== 'undefined' &&
+                          window.innerWidth <= 1000
+                        ) {
+                          setOwnerDaySheetOpen(true);
+                        }
+                      };
+                      if (d === selected) {
+                        openSelected();
+                      } else {
+                        guardLeave(openSelected, [
+                          'day-schedule-desktop',
+                          'day-schedule-mobile',
+                        ]);
                       }
                     }}
                   />
                 </section>
 
                 <aside className="card day-panel">
-                  <DayScheduleContent
+                  {rangeMode ? (
+                    <DateRangeSchedulePanel
+                      rangeStart={rangeStart}
+                      rangeEnd={rangeEnd}
+                      openTime={shop.open_time || '09:00'}
+                      closeTime={shop.close_time || '17:00'}
+                      slotInterval={slotInterval}
+                      busy={busy}
+                      onClearRange={() => {
+                        setRangeStart(null);
+                        setRangeEnd(null);
+                      }}
+                      onExitRangeMode={exitRangeMode}
+                      onApplyRange={async (payload) => {
+                        const cnt = countInclusiveDays(
+                          payload.startDate,
+                          payload.endDate,
+                        );
+                        try {
+                          await act(
+                            { action: 'set_date_range_schedule', ...payload },
+                            `已批量更新 ${cnt} 天的開放時段`,
+                          );
+                          exitRangeMode();
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
+                    />
+                  ) : (
+                    <DayScheduleContent
                     selected={selected}
                     selectedSlots={selectedSlots}
+                    categories={categories}
                     services={services}
+                    categoryRules={parseCategoryRules(shop.category_rules)}
                     openTime={shop.open_time || '09:00'}
                     closeTime={shop.close_time || '17:00'}
                     slotInterval={slotInterval}
                     busy={busy}
+                    rebookDraft={rebookDraft}
+                    onClearRebookDraft={() => setRebookDraft(null)}
+                    onStartRebook={(draft) => {
+                      setRebookDraft(draft);
+                      setToast(
+                        `已記住「${draft.name || '客人'}」資料，請在月曆選擇下次日期`,
+                      );
+                    }}
+                    onCopyConfirmMessage={(slot) => openConfirmMessageModal(slot)}
+                    onOwnerBook={async (payload) => {
+                      try {
+                        await act(
+                          { action: 'owner_book', ...payload },
+                          `已幫 ${payload.name} 建立預約`,
+                        );
+                        return true;
+                      } catch {
+                        return false;
+                      }
+                    }}
+                    onRegisterGuard={guardRegistrars.dayDesktop}
                     onSaveSchedule={async ({ mode, ranges }) => {
                       const msg =
                         mode === 'open_all'
@@ -2983,30 +4184,101 @@ export default function Studio({
                           },
                           msg,
                         );
-                      } catch {}
+                        return true;
+                      } catch {
+                        return false;
+                      }
                     }}
                     onCancelBooking={(slotId) => {
-                      if (
-                        !confirm(
-                          '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
-                        )
-                      ) {
-                        return;
-                      }
-                      void act(
-                        { action: 'cancel', slotId },
-                        actionMessages.cancel || '已取消預約',
-                      );
+                      setPendingCancelSlotId(slotId);
                     }}
                   />
+                  )}
                 </aside>
               </div>
+              {rangeMode && rangeStart && rangeEnd && !mobileRangeSheetOpen && (
+                <div className="mobile-range-floating-bar">
+                  <div className="mobile-range-floating-copy">
+                    <strong>
+                      {formatShortMonthDay(rangeStart)} ～{' '}
+                      {formatShortMonthDay(rangeEnd)}
+                    </strong>
+                    <span>共 {countInclusiveDays(rangeStart, rangeEnd)} 天</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary mobile-range-floating-btn"
+                    onClick={() => setMobileRangeSheetOpen(true)}
+                  >
+                    設定時段
+                  </button>
+                </div>
+              )}
+              {rangeMode && mobileRangeSheetOpen && (
+                <div
+                  className="bottom-sheet-backdrop owner-day-sheet"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setMobileRangeSheetOpen(false);
+                    }
+                  }}
+                >
+                  <div
+                    className="bottom-sheet"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="批量設定日期區間"
+                  >
+                    <div className="bottom-sheet-handle" />
+                    <button
+                      type="button"
+                      className="icon-btn owner-sheet-close"
+                      aria-label="關閉"
+                      onClick={() => setMobileRangeSheetOpen(false)}
+                    >
+                      <X size={18} />
+                    </button>
+                    <DateRangeSchedulePanel
+                      rangeStart={rangeStart}
+                      rangeEnd={rangeEnd}
+                      openTime={shop.open_time || '09:00'}
+                      closeTime={shop.close_time || '17:00'}
+                      slotInterval={slotInterval}
+                      busy={busy}
+                      onClearRange={() => {
+                        setRangeStart(null);
+                        setRangeEnd(null);
+                        setMobileRangeSheetOpen(false);
+                      }}
+                      onExitRangeMode={exitRangeMode}
+                      onApplyRange={async (payload) => {
+                        const cnt = countInclusiveDays(
+                          payload.startDate,
+                          payload.endDate,
+                        );
+                        try {
+                          await act(
+                            { action: 'set_date_range_schedule', ...payload },
+                            `已批量更新 ${cnt} 天的開放時段`,
+                          );
+                          exitRangeMode();
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
               {ownerDaySheetOpen && (
                 <div
                   className="bottom-sheet-backdrop owner-day-sheet"
                   onClick={(e) => {
                     if (e.target === e.currentTarget) {
-                      setOwnerDaySheetOpen(false);
+                      guardLeave(() => setOwnerDaySheetOpen(false), [
+                        'day-schedule-mobile',
+                      ]);
                     }
                   }}
                 >
@@ -3021,18 +4293,48 @@ export default function Studio({
                       type="button"
                       className="icon-btn owner-sheet-close"
                       aria-label="關閉"
-                      onClick={() => setOwnerDaySheetOpen(false)}
+                      onClick={() =>
+                        guardLeave(() => setOwnerDaySheetOpen(false), [
+                          'day-schedule-mobile',
+                        ])
+                      }
                     >
                       <X size={18} />
                     </button>
                     <DayScheduleContent
                       selected={selected}
                       selectedSlots={selectedSlots}
+                      categories={categories}
                       services={services}
+                      categoryRules={parseCategoryRules(shop.category_rules)}
                       openTime={shop.open_time || '09:00'}
                       closeTime={shop.close_time || '17:00'}
                       slotInterval={slotInterval}
                       busy={busy}
+                      rebookDraft={rebookDraft}
+                      onClearRebookDraft={() => setRebookDraft(null)}
+                      onStartRebook={(draft) => {
+                        setRebookDraft(draft);
+                        setOwnerDaySheetOpen(false);
+                        setToast(
+                          `已記住「${draft.name || '客人'}」資料，請在月曆選擇下次日期`,
+                        );
+                      }}
+                      onCopyConfirmMessage={(slot) =>
+                        openConfirmMessageModal(slot)
+                      }
+                      onOwnerBook={async (payload) => {
+                        try {
+                          await act(
+                            { action: 'owner_book', ...payload },
+                            `已幫 ${payload.name} 建立預約`,
+                          );
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }}
+                      onRegisterGuard={guardRegistrars.dayMobile}
                       onSaveSchedule={async ({ mode, ranges }) => {
                         const msg =
                           mode === 'open_all'
@@ -3051,20 +4353,13 @@ export default function Studio({
                             msg,
                           );
                           setOwnerDaySheetOpen(false);
-                        } catch {}
+                          return true;
+                        } catch {
+                          return false;
+                        }
                       }}
                       onCancelBooking={(slotId) => {
-                        if (
-                          !confirm(
-                            '確定取消這筆已確認預約並重新開放時段？請另行通知客人。',
-                          )
-                        ) {
-                          return;
-                        }
-                        void act(
-                          { action: 'cancel', slotId },
-                          actionMessages.cancel || '已取消預約',
-                        );
+                        setPendingCancelSlotId(slotId);
                       }}
                     />
                   </div>
@@ -3159,6 +4454,9 @@ export default function Studio({
                                     busy={busy}
                                     act={act}
                                     onConfirmed={openConfirmMessageModal}
+                                    onRequestCancel={(slotId) =>
+                                      setPendingCancelSlotId(slotId)
+                                    }
                                   />
                                 </div>
                               ))}
@@ -3199,25 +4497,33 @@ export default function Studio({
             <div className="settings-grid">
               <ThemeStudioCard
                 theme={theme}
+                savedTheme={parseShopTheme(shop.theme)}
                 setTheme={setTheme}
                 shopName={shop.name}
                 shopAvatar={shop.avatar}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.theme}
                 onEditingChange={(editing) => {
                   editingThemeRef.current = editing;
                 }}
                 onSave={async (nextTheme) => {
                   editingThemeRef.current = false;
-                  await act(
-                    { action: 'theme', theme: nextTheme },
-                    '主題配色已儲存',
-                  );
                   try {
-                    localStorage.setItem(
-                      `goodtime_theme_${shopId || 'owner'}`,
-                      JSON.stringify(nextTheme),
+                    await act(
+                      { action: 'theme', theme: nextTheme },
+                      '主題配色已儲存',
                     );
-                  } catch {}
+                    try {
+                      localStorage.setItem(
+                        `goodtime_theme_${shopId || 'owner'}`,
+                        JSON.stringify(nextTheme),
+                      );
+                    } catch {}
+                    return true;
+                  } catch {
+                    editingThemeRef.current = true;
+                    return false;
+                  }
                 }}
               />
 
@@ -3225,13 +4531,22 @@ export default function Studio({
                 key={`${shop.name}|${shop.avatar || ''}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.profile}
+                onNotify={setToast}
                 onSave={async (name, avatar) => {
+                  if (!name.trim()) {
+                    setToast('請填寫工作室名稱');
+                    return false;
+                  }
                   try {
                     await act(
-                      { action: 'settings', name, avatar },
+                      { action: 'settings', name: name.trim(), avatar },
                       '工作室資訊已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3268,14 +4583,7 @@ export default function Studio({
                   <button
                     type="button"
                     className="btn"
-                    onClick={async () => {
-                      await fetch('/api/auth', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'logout' }),
-                      });
-                      location.href = '/';
-                    }}
+                    onClick={() => guardLeave(performLogout)}
                   >
                     <LogOut size={16} />
                     登出帳號
@@ -3287,13 +4595,21 @@ export default function Studio({
                 key={`${shop.open_days || ''}|${shop.open_time || ''}|${shop.close_time || ''}|${shop.slot_interval || 15}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.hours}
                 onSave={async (payload) => {
+                  if (!payload.open_days.length) {
+                    setToast('請至少選擇一個固定營業日');
+                    return false;
+                  }
                   try {
                     await act(
                       { action: 'save_hours', ...payload },
                       '營業時間已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3301,13 +4617,17 @@ export default function Studio({
                 key={`${shop.auto_open_enabled || 0}|${shop.auto_open_day || 20}|${shop.min_advance_days || 0}`}
                 shop={shop}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.autoOpen}
                 onSave={async (payload) => {
                   try {
                     await act(
                       { action: 'save_auto_open', ...payload },
                       '排程開放設定已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
 
@@ -3319,13 +4639,17 @@ export default function Studio({
                 showPrice={shop.show_price !== 0}
                 showDuration={shop.show_duration !== 0}
                 busy={busy}
+                onRegisterGuard={guardRegistrars.services}
                 onSave={async (payload) => {
                   try {
                     await act(
                       { action: 'save_services', ...payload },
                       '類別與項目設定已儲存',
                     );
-                  } catch {}
+                    return true;
+                  } catch {
+                    return false;
+                  }
                 }}
               />
             </div>
@@ -3386,6 +4710,35 @@ export default function Studio({
           </div>
         </Modal>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingCancelSlotId)}
+        title="確定取消這筆已確認預約？"
+        description="取消後將重新開放該時段，請記得另行通知客人。"
+        confirmLabel="確認取消"
+        cancelLabel="先保留"
+        tone="danger"
+        onCancel={() => setPendingCancelSlotId(null)}
+        onConfirm={() => {
+          const targetId = pendingCancelSlotId;
+          setPendingCancelSlotId(null);
+          if (!targetId) return;
+          void act(
+            { action: 'cancel', slotId: targetId },
+            actionMessages.cancel || '已取消預約',
+          );
+        }}
+      />
+
+      <UnsavedChangesModal
+        open={unsavedModalOpen}
+        saving={unsavedSaving}
+        onSaveAndLeave={() => {
+          void handleUnsavedSaveAndLeave();
+        }}
+        onContinueEditing={handleUnsavedContinueEditing}
+        onDiscardAndLeave={handleUnsavedDiscardAndLeave}
+      />
     </div>
   );
 }
@@ -3394,14 +4747,46 @@ function StudioProfileCard({
   shop,
   busy,
   onSave,
+  onRegisterGuard,
+  onNotify,
 }: {
   shop: Shop;
   busy: boolean;
-  onSave: (name: string, avatar: string | null) => Promise<void>;
+  onSave: (name: string, avatar: string | null) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
+  onNotify?: (msg: string) => void;
 }) {
   const [name, setName] = useState(shop.name);
   const [avatar, setAvatar] = useState<string | null>(shop.avatar || null);
   const [compressing, setCompressing] = useState(false);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      name !== shop.name || (avatar || null) !== (shop.avatar || null),
+    save: async () => {
+      const res = await onSave(name.trim(), avatar);
+      return res !== false;
+    },
+    discard: () => {
+      setName(shop.name);
+      setAvatar(shop.avatar || null);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   return (
     <section className="card settings-card">
@@ -3443,7 +4828,7 @@ function StudioProfileCard({
                       const compressed = await compressAvatarImage(file);
                       setAvatar(compressed);
                     } catch {
-                      alert('圖片處理失敗，請換一張圖片再試');
+                      onNotify?.('圖片處理失敗，請換一張圖片再試');
                     } finally {
                       setCompressing(false);
                     }
@@ -3485,20 +4870,24 @@ function StudioProfileCard({
 
 function ThemeStudioCard({
   theme,
+  savedTheme,
   setTheme,
   shopName,
   shopAvatar,
   busy,
   onEditingChange,
   onSave,
+  onRegisterGuard,
 }: {
   theme: ThemeColors;
+  savedTheme: ThemeColors;
   setTheme: (t: ThemeColors) => void;
   shopName: string;
   shopAvatar?: string | null;
   busy: boolean;
   onEditingChange: (editing: boolean) => void;
-  onSave: (t: ThemeColors) => Promise<void>;
+  onSave: (t: ThemeColors) => Promise<boolean | void>;
+  onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const [activeSlot, setActiveSlot] = useState<ThemeSlotKey>('primary');
   const currentHex = theme[activeSlot];
@@ -3509,6 +4898,38 @@ function ThemeStudioCard({
   const [previewOpen, setPreviewOpen] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+
+  const guardRef = useRef<UnsavedGuardEntry>({
+    isDirty: () => false,
+    save: async () => true,
+    discard: () => {},
+  });
+  guardRef.current = {
+    isDirty: () =>
+      theme.primary.toLowerCase() !== savedTheme.primary.toLowerCase() ||
+      theme.accent.toLowerCase() !== savedTheme.accent.toLowerCase() ||
+      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase(),
+    save: async () => {
+      const res = await onSave(theme);
+      return res !== false;
+    },
+    discard: () => {
+      onEditingChange(false);
+      setTheme(savedTheme);
+      setHsv(hexToHsv(savedTheme[activeSlot]));
+      setHexDraft(savedTheme[activeSlot]);
+    },
+  };
+
+  useEffect(() => {
+    if (!onRegisterGuard) return;
+    onRegisterGuard({
+      isDirty: () => guardRef.current.isDirty(),
+      save: () => guardRef.current.save(),
+      discard: () => guardRef.current.discard(),
+    });
+    return () => onRegisterGuard(null);
+  }, [onRegisterGuard]);
 
   function selectSlot(slot: ThemeSlotKey) {
     setActiveSlot(slot);
@@ -3996,20 +5417,20 @@ function SlotRow({
   busy,
   act,
   onConfirmed,
+  onRequestCancel,
 }: {
   slot: Slot;
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
   onConfirmed?: (slot: Slot) => void;
+  onRequestCancel?: (slotId: string) => void;
 }) {
   const bookedSummary = formatBookedSlotSummary(s, services);
 
   async function go(action: string) {
-    if (
-      action === 'cancel' &&
-      !confirm('確定取消這筆已確認預約並重新開放時段？請另行通知客人。')
-    ) {
+    if (action === 'cancel' && onRequestCancel) {
+      onRequestCancel(s.id);
       return;
     }
     try {
