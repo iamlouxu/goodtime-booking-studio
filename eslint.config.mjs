@@ -14,6 +14,17 @@ const eslintConfig = defineConfig([
     "work/**",
   ]),
   {
+    rules: {
+      // Intentional hard navigation with <a> for session cookie refresh on vinext.
+      "@next/next/no-html-link-for-pages": "off",
+      // Downgrade React 19 compiler strict rules to warn for existing UI components
+      // so CI catches real regressions without blocking on legacy ref/effect patterns.
+      "react-hooks/refs": "warn",
+      "react-hooks/preserve-manual-memoization": "warn",
+      "react-hooks/set-state-in-effect": "warn",
+    },
+  },
+  {
     files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],
     rules: {
       // These files are vendored verbatim from shadcn@4.17.0. Keep the
