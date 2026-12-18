@@ -1,5 +1,9 @@
 import { env } from "cloudflare:workers";
 import { getSessionUser } from "@/lib/auth";
+import {
+  ensureLineReminderSchema,
+  lookupCustomerLineUserId,
+} from "@/lib/line-reminder";
 
 type ShopRow = {
   id: string;
@@ -863,11 +867,19 @@ export async function POST(req: Request) {
         }
       }
 
+      await ensureLineReminderSchema(db());
+      const matchedLineUserId = await lookupCustomerLineUserId(
+        db(),
+        shopId,
+        phone,
+        name,
+      );
+
       const booking = crypto.randomUUID();
       const nowTs = Date.now();
       const r = await db()
         .prepare(
-          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
+          "UPDATE slots SET status = 'pending', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, line_user_id = ?, reminded_at = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = 'open' AND date || 'T' || time > ?",
         )
         .bind(
           name,
@@ -876,6 +888,7 @@ export async function POST(req: Request) {
           booking,
           primaryServiceId,
           serviceIdsJson,
+          matchedLineUserId,
           nowTs,
           slotId,
           shopId,
@@ -1744,7 +1757,7 @@ export async function POST(req: Request) {
       const date = String(b.date || "").trim();
       const time = String(b.time || "").trim();
       const name = String(b.name || "").trim();
-      const phone = String(b.phone || "").trim();
+      const rawPhone = String(b.phone || "").trim();
       const note = String(b.note || "").trim();
       const serviceId = b.serviceId ? String(b.serviceId).trim() : "";
 
@@ -1757,8 +1770,9 @@ export async function POST(req: Request) {
       if (!name || name.length > 40) {
         return fail("請填寫客人姓名（限 40 字內）");
       }
-      if (phone.length > 40) {
-        return fail("聯絡方式限 40 字內");
+      const phone = normalizeTaiwanMobile(rawPhone);
+      if (!phone) {
+        return fail("請輸入正確的手機號碼（例如 0900107539）");
       }
       if (note.length > 500) {
         return fail("備註限 500 字內");
@@ -2000,6 +2014,14 @@ export async function POST(req: Request) {
       const serviceIdsJson = bookedSnapshots.length
         ? JSON.stringify(bookedSnapshots)
         : null;
+      await ensureLineReminderSchema(db());
+      const matchedLineUserId = await lookupCustomerLineUserId(
+        db(),
+        shop.id,
+        phone,
+        name,
+      );
+
       const bookingId = crypto.randomUUID();
       const nowTs = Date.now();
       const existingStart = existingByTime.get(time);
@@ -2010,15 +2032,16 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "UPDATE slots SET status = 'booked', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, blocked_by_slot_id = NULL, updated = ? WHERE id = ? AND shop_id = ?",
+              "UPDATE slots SET status = 'booked', customer = ?, phone = ?, note = ?, booking_id = ?, service_id = ?, service_ids = ?, blocked_by_slot_id = NULL, line_user_id = ?, reminded_at = NULL, updated = ? WHERE id = ? AND shop_id = ?",
             )
             .bind(
               name,
-              phone || null,
+              phone,
               note || null,
               bookingId,
               primaryServiceId,
               serviceIdsJson,
+              matchedLineUserId,
               nowTs,
               mainSlotId,
               shop.id,
@@ -2028,7 +2051,7 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "INSERT INTO slots (id, shop_id, date, time, status, customer, phone, note, booking_id, service_id, service_ids, manual, updated) VALUES (?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?, ?, 0, ?)",
+              "INSERT INTO slots (id, shop_id, date, time, status, customer, phone, note, booking_id, service_id, service_ids, manual, line_user_id, reminded_at, updated) VALUES (?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)",
             )
             .bind(
               mainSlotId,
@@ -2036,11 +2059,12 @@ export async function POST(req: Request) {
               date,
               time,
               name,
-              phone || null,
+              phone,
               note || null,
               bookingId,
               primaryServiceId,
               serviceIdsJson,
+              matchedLineUserId,
               nowTs,
             ),
         );
@@ -2268,6 +2292,7 @@ export async function POST(req: Request) {
     const slotId = String(b.slotId);
 
     if (b.action === "cancel" || b.action === "reject") {
+      await ensureLineReminderSchema(db());
       const target = await db()
         .prepare(
           "SELECT id, date, time, status, manual FROM slots WHERE id = ? AND shop_id = ? AND status = ?",
@@ -2323,7 +2348,7 @@ export async function POST(req: Request) {
         stmts.push(
           db()
             .prepare(
-              "UPDATE slots SET status = 'open', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
+              "UPDATE slots SET status = 'open', customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, line_user_id = NULL, reminded_at = NULL, updated = ? WHERE id = ? AND shop_id = ? AND status = ?",
             )
             .bind(nowTs, slotId, shop.id, from[0]),
         );
@@ -2351,9 +2376,12 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
+    if (next === "open") {
+      await ensureLineReminderSchema(db());
+    }
     const clear =
       next === "open"
-        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL"
+        ? ", customer = NULL, phone = NULL, note = NULL, booking_id = NULL, service_id = NULL, service_ids = NULL, line_user_id = NULL, reminded_at = NULL"
         : "";
 
     const r = await db()

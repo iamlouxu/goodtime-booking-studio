@@ -21,6 +21,9 @@ const localBindingConfig = {
       database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
     },
   ],
+  triggers: {
+    crons: ["0 4 * * *"],
+  },
 };
 
 export default defineConfig(async () => {

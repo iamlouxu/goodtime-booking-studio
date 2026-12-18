@@ -88,7 +88,24 @@ export const slots = sqliteTable(
     serviceIds: text("service_ids"),
     blockedBySlotId: text("blocked_by_slot_id"),
     manual: integer("manual").default(0),
+    lineUserId: text("line_user_id"),
+    remindedAt: integer("reminded_at"),
     updated: integer("updated").notNull(),
   },
   (t) => [uniqueIndex("shop_time_unique").on(t.shopId, t.date, t.time)],
+);
+
+export const customerLineLinks = sqliteTable(
+  "customer_line_links",
+  {
+    id: text("id").primaryKey(),
+    shopId: text("shop_id")
+      .notNull()
+      .references(() => shops.id, { onDelete: "cascade" }),
+    phone: text("phone").notNull(),
+    customerName: text("customer_name"),
+    lineUserId: text("line_user_id").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("shop_phone_line_unique").on(t.shopId, t.phone)],
 );
