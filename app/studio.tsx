@@ -1819,6 +1819,11 @@ function DayScheduleContent({
       setBookError('請填寫客人姓名');
       return;
     }
+    const normalizedPhone = normalizeTaiwanMobile(bookPhone.trim());
+    if (!normalizedPhone) {
+      setBookError('請輸入正確的手機號碼（例如 0900107539）');
+      return;
+    }
     const selectedList = Object.entries(bookSelection)
       .filter(([, qty]) => qty > 0)
       .map(([id, quantity]) => ({ id, quantity }));
@@ -1827,7 +1832,7 @@ function DayScheduleContent({
       date: selected,
       time: effectiveBookTime,
       name: trimmedName,
-      phone: bookPhone.trim(),
+      phone: normalizedPhone,
       note: bookNote.trim(),
       selectedServices: selectedList,
     });
@@ -2286,13 +2291,18 @@ function DayScheduleContent({
                   />
                 </label>
                 <label className="owner-book-field">
-                  <span>聯絡方式（選填）</span>
+                  <span>聯絡電話 *</span>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="tel"
                     value={bookPhone}
-                    onChange={(e) => setBookPhone(e.target.value)}
-                    placeholder="手機號碼或 IG 帳號"
-                    maxLength={40}
+                    onChange={(e) => {
+                      setBookPhone(e.target.value);
+                      setBookError('');
+                    }}
+                    placeholder="請輸入手機號碼（如 0900-107-539）"
+                    maxLength={20}
+                    required
                   />
                 </label>
                 <label className="owner-book-field">
@@ -2318,7 +2328,8 @@ function DayScheduleContent({
               busy ||
               !canPickBookTime ||
               !effectiveBookTime ||
-              !bookName.trim()
+              !bookName.trim() ||
+              !bookPhone.trim()
             }
           >
             {busy ? '建立中…' : '確認建立預約'}
@@ -3851,7 +3862,7 @@ export default function Studio({
                       </label>
                       <button
                         type="submit"
-                        disabled={busy}
+                        disabled={busy || !phoneInput.trim()}
                         className="btn primary sheet-full-btn"
                       >
                         {busy ? '送出中…' : '送出預約申請'}

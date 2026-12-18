@@ -7,5 +7,7 @@ declare namespace Cloudflare {
     AUTH_SECRET?: string;
     LINE_LIFF_ID?: string;
     LINE_OA_ID?: string;
+    LINE_CHANNEL_ID?: string;
+    LINE_CHANNEL_SECRET?: string;
   }
 }
