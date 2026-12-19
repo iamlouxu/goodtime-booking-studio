@@ -46,6 +46,15 @@ import {
   buildBookingFlexCard,
   formatCompactPairingLineMessage,
 } from '@/lib/line-flex';
+import {
+  BRAND_FONTS,
+  DEFAULT_BRAND_FONT_ID,
+  ensureAllBrandFontsLoaded,
+  ensureBrandFontLoaded,
+  isValidBrandFontId,
+  resolveBrandFont,
+  type BrandFontId,
+} from '@/lib/brand-fonts';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
@@ -267,9 +276,10 @@ type ThemeColors = {
   primary: string;
   accent: string;
   bg: string;
+  font: BrandFontId;
 };
 
-type ThemeSlotKey = keyof ThemeColors;
+type ThemeSlotKey = 'primary' | 'accent' | 'bg';
 type TabKey = 'calendar' | 'requests' | 'poster' | 'settings';
 type ApiPayload = Record<string, unknown>;
 type ApiResponse = {
@@ -287,9 +297,14 @@ const DEFAULT_THEME: ThemeColors = {
   primary: '#1f4d3a',
   accent: '#f2bac9',
   bg: '#faf6ee',
+  font: DEFAULT_BRAND_FONT_ID,
 };
 
-const THEME_PRESETS: { name: string; subtitle: string; colors: ThemeColors }[] = [
+const THEME_PRESETS: {
+  name: string;
+  subtitle: string;
+  colors: Pick<ThemeColors, 'primary' | 'accent' | 'bg'>;
+}[] = [
   {
     name: '松綠霧粉（預設）',
     subtitle: '復古俱樂部松綠 × 嫩粉紅',
@@ -483,11 +498,14 @@ function derivePalette(theme: ThemeColors) {
     '--ink': ink,
     '--muted': muted,
     '--border': border,
+    '--font-sans': resolveBrandFont(theme.font).family,
   };
 }
 
 function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
   if (typeof document === 'undefined') return;
+  const brandFont = resolveBrandFont(theme.font);
+  ensureBrandFontLoaded(brandFont.id);
   const vars = derivePalette(theme);
   const root = document.documentElement;
   Object.entries(vars).forEach(([k, v]) => {
@@ -499,6 +517,14 @@ function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
         `goodtime_theme_vars_${cacheScope}`,
         JSON.stringify(vars),
       );
+      if (brandFont.googleHref) {
+        localStorage.setItem(
+          `goodtime_theme_font_href_${cacheScope}`,
+          brandFont.googleHref,
+        );
+      } else {
+        localStorage.removeItem(`goodtime_theme_font_href_${cacheScope}`);
+      }
     } catch {}
   }
 }
@@ -520,6 +546,9 @@ function parseShopTheme(raw?: string | null): ThemeColors {
         primary: parsed.primary.toLowerCase(),
         accent: parsed.accent.toLowerCase(),
         bg: parsed.bg.toLowerCase(),
+        font: isValidBrandFontId(parsed.font)
+          ? parsed.font
+          : DEFAULT_BRAND_FONT_ID,
       };
     }
   } catch {}
@@ -4566,7 +4595,7 @@ export default function Studio({
                   try {
                     await act(
                       { action: 'theme', theme: nextTheme },
-                      '主題配色已儲存',
+                      '品牌風格已儲存',
                     );
                     try {
                       localStorage.setItem(
@@ -4963,7 +4992,8 @@ function ThemeStudioCard({
     isDirty: () =>
       theme.primary.toLowerCase() !== savedTheme.primary.toLowerCase() ||
       theme.accent.toLowerCase() !== savedTheme.accent.toLowerCase() ||
-      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase(),
+      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase() ||
+      theme.font !== savedTheme.font,
     save: async () => {
       const res = await onSave(theme);
       return res !== false;
@@ -4975,6 +5005,10 @@ function ThemeStudioCard({
       setHexDraft(savedTheme[activeSlot]);
     },
   };
+
+  useEffect(() => {
+    ensureAllBrandFontsLoaded();
+  }, []);
 
   useEffect(() => {
     if (!onRegisterGuard) return;
@@ -5023,6 +5057,12 @@ function ThemeStudioCard({
     setHexDraft(next[activeSlot]);
   }
 
+  function updateBrandFont(font: BrandFontId) {
+    onEditingChange(true);
+    ensureBrandFontLoaded(font);
+    setTheme({ ...theme, font });
+  }
+
   const slotLabels: { key: ThemeSlotKey; label: string; desc: string }[] = [
     { key: 'primary', label: '① 主色調', desc: '主按鈕・選單・表頭' },
     { key: 'accent', label: '② 點綴色', desc: '標籤・徽章・條紋' },
@@ -5035,9 +5075,9 @@ function ThemeStudioCard({
     <section className="card settings-card theme-studio-card">
       <div className="theme-studio-header">
         <div>
-          <h2>自訂工作室專屬配色</h2>
+          <h2>品牌風格設定</h2>
           <p className="muted">
-            點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
+            自訂工作室的專屬配色與品牌字體，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
           </p>
         </div>
         <button
@@ -5151,7 +5191,9 @@ function ThemeStudioCard({
                 type="button"
                 key={p.name}
                 className="preset-pill"
-                onClick={() => applyWholeTheme(p.colors)}
+                onClick={() =>
+                  applyWholeTheme({ ...p.colors, font: theme.font })
+                }
               >
                 <span className="preset-dots">
                   <i style={{ background: p.colors.primary }} />
@@ -5199,37 +5241,75 @@ function ThemeStudioCard({
               >
                 待確認申請
               </span>
-              <span
-                style={{
-                  background: derived['--green-darkest'],
-                  color: '#ffffff',
-                }}
-              >
-                列表深色表頭
-              </span>
+                <span
+                  style={{
+                    background: derived['--green-darkest'],
+                    color: '#ffffff',
+                  }}
+                >
+                  列表深色表頭
+                </span>
+              </div>
             </div>
-          </div>
-
-          <div className="theme-actions settings-actions settings-actions-pair">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy}
-              onClick={() => void onSave(theme)}
-            >
-              儲存品牌配色 <Check size={16} />
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => applyWholeTheme(DEFAULT_THEME)}
-            >
-              <RotateCcw size={15} />
-              重置為預設
-            </button>
-          </div>
         </div>
+      </div>
+
+      <div className="brand-font-section">
+        <div className="brand-font-head">
+          <h4>品牌字體</h4>
+          <span className="muted">
+            套用於管理後台、客人預約頁與 IG 空檔時刻表
+          </span>
+        </div>
+        <div className="brand-font-grid" role="radiogroup" aria-label="品牌字體">
+          {BRAND_FONTS.map((f) => {
+            const active = theme.font === f.id;
+            return (
+              <button
+                type="button"
+                key={f.id}
+                role="radio"
+                aria-checked={active}
+                className={`brand-font-option ${active ? 'active' : ''}`}
+                onClick={() => updateBrandFont(f.id)}
+              >
+                <span
+                  className="brand-font-sample"
+                  style={{ fontFamily: f.family }}
+                >
+                  {shopName || 'Goodtime'}
+                </span>
+                <span
+                  className="brand-font-name"
+                  style={{ fontFamily: f.family }}
+                >
+                  {f.name}
+                </span>
+                <small className="brand-font-tagline">{f.tagline}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="theme-actions settings-actions settings-actions-pair">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy}
+          onClick={() => void onSave(theme)}
+        >
+          儲存品牌風格 <Check size={16} />
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => applyWholeTheme(DEFAULT_THEME)}
+        >
+          <RotateCcw size={15} />
+          重置為預設
+        </button>
       </div>
 
       {previewOpen && (
@@ -5239,12 +5319,13 @@ function ThemeStudioCard({
           onClose={() => setPreviewOpen(false)}
         >
           <div className="booking-live-preview-wrap">
-            <small>以下為客人打開專屬預約連結時看到的實際配色效果，記得儲存配色才會正式生效。</small>
+            <small>以下為客人打開專屬預約連結時看到的實際配色與字體效果，記得儲存風格設定才會正式生效。</small>
             <div
               className="booking-live-preview"
               style={{
                 background: derived['--cream'],
                 borderColor: derived['--green'],
+                fontFamily: derived['--font-sans'],
               }}
             >
               <div
@@ -5729,6 +5810,20 @@ function Poster({
     '最新空檔請至工作室專屬連結查看・預約需經店家確認',
   );
   const [showFooterSubtext, setShowFooterSubtext] = useState(true);
+  const [fontReadyTick, setFontReadyTick] = useState(0);
+
+  const brandFont = resolveBrandFont(theme.font);
+  useEffect(() => {
+    ensureBrandFontLoaded(brandFont.id);
+    if (typeof document === 'undefined' || !('fonts' in document)) return;
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) setFontReadyTick((t) => t + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [brandFont.id]);
 
   const now = twNow();
   const minAdvanceDays =
@@ -5873,16 +5968,17 @@ function Poster({
               watermarkY: 1272,
             };
 
+    const canvasFont = brandFont.canvasFamily;
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
     if (hasTopEyebrow) {
-      ctx.font = `600 ${layout.eyebrowFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.eyebrowFont}px ${canvasFont}`;
       ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
 
     if (showStudioTitle && studioTitle.trim().length > 0) {
-      ctx.font = `600 ${layout.titleFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.titleFont}px ${canvasFont}`;
       let title = studioTitle.trim();
       while (ctx.measureText(title).width > 860 && title.length > 1) {
         title = title.slice(0, -2) + '…';
@@ -5894,12 +5990,12 @@ function Poster({
       );
     }
 
-    ctx.font = `italic ${layout.monthFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `italic ${layout.monthFont}px ${canvasFont}`;
     ctx.fillStyle = accent;
     ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = `500 ${layout.dateFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `500 ${layout.dateFont}px ${canvasFont}`;
     ctx.fillText(
       `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
@@ -5913,7 +6009,7 @@ function Poster({
     const w = 912 / 7;
     const h = layout.gridH / rows;
 
-    ctx.font = `600 ${layout.weekdayFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `600 ${layout.weekdayFont}px ${canvasFont}`;
     weekdays.forEach((v, i) =>
       ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
     );
@@ -5932,7 +6028,7 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = `600 ${h < 115 ? 19 : 22}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${h < 115 ? 19 : 22}px ${canvasFont}`;
       ctx.fillText(
         String(Number(date.slice(8))),
         cx + 12,
@@ -5960,7 +6056,7 @@ function Poster({
           h > 155 ? 26 : 22,
           (h - slotStartOffset + 6) / Math.max(ranges.length, 1),
         );
-        ctx.font = `600 ${font}px "Inter", "Noto Sans TC", sans-serif`;
+        ctx.font = `600 ${font}px ${canvasFont}`;
         ctx.textAlign = 'center';
         ranges.forEach((rangeStr, j) =>
           ctx.fillText(
@@ -5971,7 +6067,7 @@ function Poster({
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = `${h < 115 ? 15 : 17}px "Inter", "Noto Sans TC", sans-serif`;
+        ctx.font = `${h < 115 ? 15 : 17}px ${canvasFont}`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -5983,11 +6079,11 @@ function Poster({
     const hasFooterHeadline =
       showFooterHeadline && footerHeadline.trim().length > 0;
     if (hasFooterHeadline) {
-      ctx.font = `600 ${layout.footerHeadlineFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.footerHeadlineFont}px ${canvasFont}`;
       ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
     }
     if (showFooterSubtext && footerSubtext.trim().length > 0) {
-      ctx.font = `${layout.footerSubtextFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `${layout.footerSubtextFont}px ${canvasFont}`;
       ctx.fillText(
         footerSubtext.trim(),
         540,
@@ -6001,7 +6097,7 @@ function Poster({
     ctx.textAlign = 'right';
     ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;
-    ctx.font = '500 14px "Inter", "Noto Sans TC", sans-serif';
+    ctx.font = `500 14px ${canvasFont}`;
     ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
     ctx.restore();
   }, [
@@ -6019,6 +6115,8 @@ function Poster({
     shop.slot_interval,
     minAdvanceDays,
     theme,
+    brandFont.canvasFamily,
+    fontReadyTick,
     topEyebrow,
     showTopEyebrow,
     studioTitle,

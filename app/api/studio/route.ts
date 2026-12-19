@@ -1,6 +1,10 @@
 import { env } from "cloudflare:workers";
 import { getSessionUser } from "@/lib/auth";
 import {
+  DEFAULT_BRAND_FONT_ID,
+  isValidBrandFontId,
+} from "@/lib/brand-fonts";
+import {
   ensureLineReminderSchema,
   lookupCustomerLineUserId,
   sendBookingConfirmedCard,
@@ -1444,10 +1448,14 @@ export async function POST(req: Request) {
       ) {
         return fail("請提供有效的 HEX 顏色格式（#RRGGBB）");
       }
+      if (t.font !== undefined && !isValidBrandFontId(t.font)) {
+        return fail("不支援的字體選項");
+      }
       const themeJson = JSON.stringify({
         primary: t.primary.toLowerCase(),
         accent: t.accent.toLowerCase(),
         bg: t.bg.toLowerCase(),
+        font: isValidBrandFontId(t.font) ? t.font : DEFAULT_BRAND_FONT_ID,
       });
       await db()
         .prepare("UPDATE shops SET theme = ? WHERE id = ?")
