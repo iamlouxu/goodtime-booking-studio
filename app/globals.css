@@ -3232,6 +3232,10 @@ button.stat-card-featured:hover {
   display: none;
 }
 
+.poster-step > label:first-child {
+  text-align: center;
+}
+
 .poster-photo-actions {
   display: flex;
   align-items: center;
@@ -3243,6 +3247,19 @@ button.stat-card-featured:hover {
   font-size: 11px;
   color: var(--muted);
   margin: 4px 0 0;
+}
+
+.poster-range-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.poster-range-label b {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--green);
 }
 
 .preview-heading-right {

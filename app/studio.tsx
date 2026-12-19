@@ -5665,8 +5665,15 @@ function Poster({
   const [format, setFormat] = useState<PosterFormatKey>('portrait');
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [opacity, setOpacity] = useState(84);
+  const [zoom, setZoom] = useState(100);
   const [posX, setPosX] = useState(50);
   const [posY, setPosY] = useState(50);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
+    new Map(),
+  );
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(
+    null,
+  );
   const [tone, setTone] = useState('cream');
   const [topEyebrow, setTopEyebrow] = useState(
     'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
@@ -5731,13 +5738,16 @@ function Poster({
     ctx.fillRect(0, 0, W, H);
 
     if (photo) {
-      const scale = Math.max(W / photo.width, H / photo.height);
+      const baseScale = Math.max(W / photo.width, H / photo.height);
+      const scale = baseScale * (zoom / 100);
+      const drawW = photo.width * scale;
+      const drawH = photo.height * scale;
       ctx.drawImage(
         photo,
-        ((W - photo.width * scale) * posX) / 100,
-        ((H - photo.height * scale) * posY) / 100,
-        photo.width * scale,
-        photo.height * scale,
+        ((W - drawW) * posX) / 100,
+        ((H - drawH) * posY) / 100,
+        drawW,
+        drawH,
       );
     } else {
       ctx.fillStyle = dark ? derived['--green-mid'] : theme.accent;
@@ -5959,6 +5969,7 @@ function Poster({
     activeFormat,
     photo,
     opacity,
+    zoom,
     posX,
     posY,
     tone,
@@ -5986,6 +5997,9 @@ function Poster({
     const img = new window.Image();
     img.onload = () => {
       setPhoto(img);
+      setZoom(100);
+      setPosX(50);
+      setPosY(50);
       URL.revokeObjectURL(url);
     };
     img.onerror = () => {
@@ -5998,6 +6012,17 @@ function Poster({
   function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     if (!photo) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchRef.current = { startDist: dist, startZoom: zoom };
+      dragRef.current = null;
+      setDragging(true);
+      return;
+    }
+
     setDragging(true);
     dragRef.current = {
       pointerId: e.pointerId,
@@ -6009,15 +6034,41 @@ function Poster({
   }
 
   function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!photo) return;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+      });
+    }
+
+    if (activePointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (pinchRef.current.startDist > 4) {
+        const nextZoom = Math.round(
+          clamp(
+            pinchRef.current.startZoom * (dist / pinchRef.current.startDist),
+            100,
+            250,
+          ),
+        );
+        setZoom(nextZoom);
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     const c = canvas.current;
-    if (!drag || !photo || !c || drag.pointerId !== e.pointerId) return;
+    if (!drag || !c || drag.pointerId !== e.pointerId) return;
     const rect = c.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const scale = Math.max(
-      activeFormat.width / photo.width,
-      activeFormat.height / photo.height,
-    );
+    const scale =
+      Math.max(
+        activeFormat.width / photo.width,
+        activeFormat.height / photo.height,
+      ) *
+      (zoom / 100);
     const overflowX = activeFormat.width - photo.width * scale;
     const overflowY = activeFormat.height - photo.height * scale;
     const canvasDx =
@@ -6038,7 +6089,22 @@ function Poster({
   }
 
   function endCanvasDrag(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (dragRef.current?.pointerId === e.pointerId) {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (activePointersRef.current.size === 1) {
+      const [remId, remPt] = Array.from(activePointersRef.current.entries())[0];
+      dragRef.current = {
+        pointerId: remId,
+        startX: remPt.x,
+        startY: remPt.y,
+        startPosX: posX,
+        startPosY: posY,
+      };
+      return;
+    }
+    if (activePointersRef.current.size === 0) {
       dragRef.current = null;
       setDragging(false);
     }
@@ -6078,25 +6144,24 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
           <label>選擇圖片尺寸</label>
-          <SlidingPillGroup
-            className="poster-format-options"
-            value={format}
-            onChange={setFormat}
-            items={(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map(
-              (key) => {
-                const item = POSTER_FORMATS[key];
-                return {
-                  key,
-                  content: (
-                    <>
-                      <b>{item.ratio}</b>
-                      <span>{item.label}</span>
-                    </>
-                  ),
-                };
-              },
-            )}
-          />
+          <div className="poster-format-options">
+            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
+              const item = POSTER_FORMATS[key];
+              const active = format === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={active ? 'active' : ''}
+                  aria-pressed={active}
+                  onClick={() => setFormat(key)}
+                >
+                  <b>{item.ratio}</b>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
@@ -6123,23 +6188,42 @@ function Poster({
                   type="button"
                   className="text-btn"
                   onClick={() => {
+                    setZoom(100);
                     setPosX(50);
                     setPosY(50);
                   }}
                 >
-                  重設置中
+                  重設大小與位置
                 </button>
                 <button
                   type="button"
                   className="text-btn"
-                  onClick={() => setPhoto(null)}
+                  onClick={() => {
+                    setPhoto(null);
+                    setZoom(100);
+                    setPosX(50);
+                    setPosY(50);
+                  }}
                 >
                   移除照片
                 </button>
               </div>
               <p className="poster-drag-tip">
-                可直接用手指或滑鼠在預覽圖上拖曳照片位置
+                可直接用手指或滑鼠在預覽圖上拖曳位置（手機支援雙指縮放）
               </p>
+              <label>
+                <span className="poster-range-label">
+                  縮放比例 <b>{zoom}%</b>
+                </span>
+                <input
+                  type="range"
+                  min="100"
+                  max="250"
+                  step="1"
+                  value={zoom}
+                  onChange={(e) => setZoom(+e.target.value)}
+                />
+              </label>
               <label>
                 左右位置{' '}
                 <input
@@ -6166,31 +6250,26 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
           <label>配色與背景明暗</label>
-          <SlidingPillGroup
-            className="tone-options"
-            value={tone}
-            onChange={setTone}
-            items={[
-              {
-                key: 'cream',
-                content: (
-                  <>
-                    <i />
-                    淺底奶油
-                  </>
-                ),
-              },
-              {
-                key: 'cocoa',
-                content: (
-                  <>
-                    <i />
-                    深底主題
-                  </>
-                ),
-              },
-            ]}
-          />
+          <div className="tone-options">
+            <button
+              type="button"
+              className={tone === 'cream' ? 'active' : ''}
+              aria-pressed={tone === 'cream'}
+              onClick={() => setTone('cream')}
+            >
+              <i />
+              淺底奶油
+            </button>
+            <button
+              type="button"
+              className={tone === 'cocoa' ? 'active' : ''}
+              aria-pressed={tone === 'cocoa'}
+              onClick={() => setTone('cocoa')}
+            >
+              <i />
+              深底主題
+            </button>
+          </div>
           <label className="range-label">
             文字底色遮罩 <span>{opacity}%</span>
             <input
@@ -6308,7 +6387,9 @@ function Poster({
             即時預覽
           </span>
           <div className="preview-heading-right">
-            {photo && <span className="poster-drag-badge">可拖曳照片</span>}
+            {photo && (
+              <span className="poster-drag-badge">可拖曳・縮放</span>
+            )}
             <small>{activeFormat.badge}</small>
           </div>
         </div>
