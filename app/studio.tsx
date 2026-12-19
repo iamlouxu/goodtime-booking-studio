@@ -1701,7 +1701,7 @@ function DayScheduleContent({
   };
 
   const syncKey = `${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${openTime}:${closeTime}:${safeInterval}`;
-  const [panelTab, setPanelTab] = useState<'schedule' | 'bookings'>('schedule');
+  const [panelTab, setPanelTab] = useState<'bookings' | 'schedule'>('bookings');
   const [bookingMode, setBookingMode] = useState(false);
   const [bookSelection, setBookSelection] = useState<Record<string, number>>(
     {},
@@ -1725,9 +1725,7 @@ function DayScheduleContent({
     setBookingMode(false);
     setBookTime('');
     setBookError('');
-    if (rebookDraft) {
-      setPanelTab('bookings');
-    }
+    setPanelTab('bookings');
   }
 
   if (syncKey !== lastSyncKey) {
@@ -1977,7 +1975,6 @@ function DayScheduleContent({
         value={panelTab}
         onChange={setPanelTab}
         items={[
-          { key: 'schedule', content: '調整時段' },
           {
             key: 'bookings',
             content:
@@ -1985,6 +1982,7 @@ function DayScheduleContent({
                 ? `當日預約 (${bookedSlots.length})`
                 : '當日預約',
           },
+          { key: 'schedule', content: '調整時段' },
         ]}
       />
 

@@ -1351,6 +1351,7 @@ button.stat-card-featured:hover {
 /* Right Day Panel */
 .day-panel {
   padding: 22px 20px;
+  min-height: 600px;
 }
 
 .day-panel-title {
@@ -7526,6 +7527,8 @@ button.stat-card-featured:hover {
 
 .owner-day-sheet .bottom-sheet {
   padding-top: 14px;
+  height: 82vh;
+  height: 82dvh;
 }
 
 .owner-day-sheet .day-panel-title {
