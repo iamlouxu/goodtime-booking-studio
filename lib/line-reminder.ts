@@ -423,94 +423,53 @@ function summarizeBookedServices(
   return fallbackName?.trim() || '一般預約';
 }
 
-export type SendRemindersResult = {
+export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
   date: string;
-  totalFound: number;
   sent: number;
   failed: number;
   skipped: number;
-  missingEnv?: string[];
-  errors?: string[];
-};
-
-export async function sendTomorrowReminders(
-  env: Cloudflare.Env,
-  options?: { shopId?: string; phone?: string },
-): Promise<SendRemindersResult> {
+}> {
   const tomorrow = getTomorrowTaipeiDateStr();
   const database = env.DB;
   const channelId = env.LINE_CHANNEL_ID?.trim();
   const channelSecret = env.LINE_CHANNEL_SECRET?.trim();
 
-  const missingEnv: string[] = [];
-  if (!database) missingEnv.push('DB');
-  if (!channelId) missingEnv.push('LINE_CHANNEL_ID');
-  if (!channelSecret) missingEnv.push('LINE_CHANNEL_SECRET');
-  if (missingEnv.length > 0 || !database || !channelId || !channelSecret) {
-    return {
-      date: tomorrow,
-      totalFound: 0,
-      sent: 0,
-      failed: 0,
-      skipped: 0,
-      missingEnv,
-    };
+  if (!database || !channelId || !channelSecret) {
+    return { date: tomorrow, sent: 0, failed: 0, skipped: 0 };
   }
 
   await ensureLineReminderSchema(database);
 
-  const shopIdFilter = options?.shopId?.trim();
-  const query = shopIdFilter
-    ? database
-        .prepare(
-          `SELECT s.id, s.shop_id, s.date, s.time, s.customer, s.phone, s.service_ids, s.line_user_id,
-                  sv.name AS fallback_service_name
-           FROM slots s
-           LEFT JOIN services sv ON sv.id = s.service_id
-           WHERE s.date = ?
-             AND s.shop_id = ?
-             AND s.status = 'booked'
-             AND s.reminded_at IS NULL
-           ORDER BY s.time ASC`,
-        )
-        .bind(tomorrow, shopIdFilter)
-    : database
-        .prepare(
-          `SELECT s.id, s.shop_id, s.date, s.time, s.customer, s.phone, s.service_ids, s.line_user_id,
-                  sv.name AS fallback_service_name
-           FROM slots s
-           LEFT JOIN services sv ON sv.id = s.service_id
-           WHERE s.date = ?
-             AND s.status = 'booked'
-             AND s.reminded_at IS NULL
-           ORDER BY s.time ASC`,
-        )
-        .bind(tomorrow);
-
-  const rowsRes = await query.all<{
-    id: string;
-    shop_id: string;
-    date: string;
-    time: string;
-    customer: string | null;
-    phone: string | null;
-    service_ids: string | null;
-    line_user_id: string | null;
-    fallback_service_name: string | null;
-  }>();
-
-  const phoneFilter = normalizePhoneKey(options?.phone);
-  const targetRows = phoneFilter
-    ? rowsRes.results.filter((r) => normalizePhoneKey(r.phone) === phoneFilter)
-    : rowsRes.results;
+  const rowsRes = await database
+    .prepare(
+      `SELECT s.id, s.shop_id, s.date, s.time, s.customer, s.phone, s.service_ids, s.line_user_id,
+              sv.name AS fallback_service_name
+       FROM slots s
+       LEFT JOIN services sv ON sv.id = s.service_id
+       WHERE s.date = ?
+         AND s.status = 'booked'
+         AND s.reminded_at IS NULL
+       ORDER BY s.time ASC`,
+    )
+    .bind(tomorrow)
+    .all<{
+      id: string;
+      shop_id: string;
+      date: string;
+      time: string;
+      customer: string | null;
+      phone: string | null;
+      service_ids: string | null;
+      line_user_id: string | null;
+      fallback_service_name: string | null;
+    }>();
 
   let accessToken: string | null = null;
   let sent = 0;
   let failed = 0;
   let skipped = 0;
-  const errors: string[] = [];
 
-  for (const row of targetRows) {
+  for (const row of rowsRes.results) {
     const targetUserId =
       row.line_user_id ||
       (await lookupCustomerLineUserId(
@@ -577,9 +536,7 @@ export async function sendTomorrowReminders(
       }
       sent += 1;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
       console.error('Reminder push failed for slot', row.id, err);
-      errors.push(msg);
       // Roll back reminded_at so a failed push is not falsely marked as sent
       await database
         .prepare(
@@ -592,12 +549,5 @@ export async function sendTomorrowReminders(
     }
   }
 
-  return {
-    date: tomorrow,
-    totalFound: targetRows.length,
-    sent,
-    failed,
-    skipped,
-    ...(errors.length > 0 ? { errors } : {}),
-  };
+  return { date: tomorrow, sent, failed, skipped };
 }
