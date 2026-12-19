@@ -39,8 +39,13 @@ import {
   closeLiffWindow,
   formatBookingLineMessage,
   initLiff,
-  sendLiffBookingMessage,
+  sendLiffMessages,
+  type LiffMessagePayload,
 } from '@/lib/liff';
+import {
+  buildBookingFlexCard,
+  formatCompactPairingLineMessage,
+} from '@/lib/line-flex';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
@@ -273,6 +278,9 @@ type ApiResponse = {
   slots?: Slot[];
   bookingId?: string;
   theme?: string;
+  lineLinked?: boolean;
+  linePushSent?: boolean;
+  linePushReason?: string;
 };
 
 const DEFAULT_THEME: ThemeColors = {
@@ -3308,6 +3316,14 @@ export default function Studio({
     });
   }
 
+  function handleBookingConfirmed(slot: Slot, res?: ApiResponse) {
+    if (res?.linePushSent) {
+      setToast('已接受預約，並已自動發送 LINE 確認卡片');
+      return;
+    }
+    openConfirmMessageModal(slot);
+  }
+
   function editMonth(m: string) {
     monthRef.current = m;
     setMonth(m);
@@ -3753,6 +3769,29 @@ export default function Studio({
                               phone: normalized,
                               serviceName: serviceSummaryForLine,
                             });
+                            const flexCard = buildBookingFlexCard({
+                              mode: 'pending',
+                              shopName: shop.name,
+                              theme: shop.theme,
+                              date: pick.date,
+                              time: pick.time,
+                              customerName,
+                              serviceSummary: serviceSummaryForLine,
+                            });
+                            const liffMessages: LiffMessagePayload[] = j.lineLinked
+                              ? [flexCard]
+                              : [
+                                  flexCard,
+                                  {
+                                    type: 'text',
+                                    text: formatCompactPairingLineMessage({
+                                      shopName: shop.name,
+                                      date: pick.date,
+                                      time: pick.time,
+                                      customerName,
+                                    }),
+                                  },
+                                ];
                             const fallbackUrl = lineOaId
                               ? buildLineOaMessageUrl(lineOaId, lineMessage)
                               : undefined;
@@ -3761,9 +3800,9 @@ export default function Studio({
                             let inLiffClient = false;
                             let lineError: string | undefined;
                             if (liffId) {
-                              const res = await sendLiffBookingMessage(
+                              const res = await sendLiffMessages(
                                 liffId,
-                                lineMessage,
+                                liffMessages,
                               );
                               lineSent = res.ok;
                               inLiffClient = res.inClient;
@@ -4469,7 +4508,7 @@ export default function Studio({
                                     services={services}
                                     busy={busy}
                                     act={act}
-                                    onConfirmed={openConfirmMessageModal}
+                                    onConfirmed={handleBookingConfirmed}
                                     onRequestCancel={(slotId) =>
                                       setPendingCancelSlotId(slotId)
                                     }
@@ -5439,7 +5478,7 @@ function SlotRow({
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
-  onConfirmed?: (slot: Slot) => void;
+  onConfirmed?: (slot: Slot, res?: ApiResponse) => void;
   onRequestCancel?: (slotId: string) => void;
 }) {
   const bookedSummary = formatBookedSlotSummary(s, services);
@@ -5450,9 +5489,12 @@ function SlotRow({
       return;
     }
     try {
-      await act({ action, slotId: s.id }, actionMessages[action] || '已更新');
+      const res = await act(
+        { action, slotId: s.id },
+        actionMessages[action] || '已更新',
+      );
       if (action === 'confirm') {
-        onConfirmed?.(s);
+        onConfirmed?.(s, res);
       }
     } catch {}
   }

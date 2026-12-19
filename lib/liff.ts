@@ -1,5 +1,11 @@
 'use client';
 
+import type { LineFlexMessage } from './line-flex';
+
+export type LiffMessagePayload =
+  | { type: 'text'; text: string }
+  | LineFlexMessage;
+
 export interface LiffClient {
   init: (config: { liffId: string }) => Promise<void>;
   isInClient: () => boolean;
@@ -11,9 +17,7 @@ export interface LiffClient {
     ) => Promise<{ state: 'granted' | 'prompt' | 'unavailable' }>;
     requestAll: () => Promise<void>;
   };
-  sendMessages: (
-    messages: Array<{ type: 'text'; text: string }>,
-  ) => Promise<void>;
+  sendMessages: (messages: LiffMessagePayload[]) => Promise<void>;
   closeWindow: () => void;
 }
 
@@ -149,10 +153,13 @@ export function buildLineOaMessageUrl(oaId: string, text: string): string {
   return `https://line.me/R/oaMessage/${normalized}/?${encodeURIComponent(text)}`;
 }
 
-export async function sendLiffBookingMessage(
+export async function sendLiffMessages(
   liffId: string,
-  text: string,
+  messages: LiffMessagePayload[],
 ): Promise<LiffSendResult> {
+  if (!messages.length) {
+    return { ok: false, inClient: false, error: '沒有可傳送的訊息內容' };
+  }
   const { liff, error: initError } = await initLiff(liffId);
   if (!liff) {
     return { ok: false, inClient: false, error: initError || 'LIFF 初始化失敗' };
@@ -186,12 +193,19 @@ export async function sendLiffBookingMessage(
     // Some older LINE clients may not support liff.permission; proceed to sendMessages
   }
   try {
-    await liff.sendMessages([{ type: 'text', text }]);
+    await liff.sendMessages(messages);
     return { ok: true, inClient: true };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e || '自動傳送訊息失敗');
     return { ok: false, inClient: true, error: msg };
   }
+}
+
+export async function sendLiffBookingMessage(
+  liffId: string,
+  text: string,
+): Promise<LiffSendResult> {
+  return sendLiffMessages(liffId, [{ type: 'text', text }]);
 }
 
 export function closeLiffWindow(): void {

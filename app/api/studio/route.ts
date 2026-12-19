@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/auth";
 import {
   ensureLineReminderSchema,
   lookupCustomerLineUserId,
+  sendBookingConfirmedCard,
 } from "@/lib/line-reminder";
 
 type ShopRow = {
@@ -909,7 +910,11 @@ export async function POST(req: Request) {
           .run();
       }
 
-      return Response.json({ ok: true, bookingId: booking });
+      return Response.json({
+        ok: true,
+        bookingId: booking,
+        lineLinked: Boolean(matchedLineUserId),
+      });
     }
 
     // Studio owner actions (requires admin login)
@@ -941,10 +946,10 @@ export async function POST(req: Request) {
 
     const shop = await db()
       .prepare(
-        "SELECT id, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days FROM shops WHERE owner = ?",
+        "SELECT id, name, theme, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days FROM shops WHERE owner = ?",
       )
       .bind(user.userId)
-      .first<ShopHoursConfig>();
+      .first<ShopHoursConfig & { name?: string | null; theme?: string | null }>();
 
     if (!shop) return fail("請先建立工作室", 404);
 
@@ -2402,6 +2407,20 @@ export async function POST(req: Request) {
         )
         .bind(nowTs, shop.id, slotId)
         .run();
+    }
+
+    if (b.action === "confirm") {
+      const pushResult = await sendBookingConfirmedCard(env, {
+        slotId,
+        shopId: shop.id,
+        shopName: shop.name || "Goodtime Studio",
+        shopTheme: shop.theme ?? null,
+      });
+      return Response.json({
+        ok: true,
+        linePushSent: pushResult.sent,
+        linePushReason: pushResult.reason,
+      });
     }
 
     return Response.json({ ok: true });
