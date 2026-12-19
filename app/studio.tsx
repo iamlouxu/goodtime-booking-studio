@@ -39,8 +39,22 @@ import {
   closeLiffWindow,
   formatBookingLineMessage,
   initLiff,
-  sendLiffBookingMessage,
+  sendLiffMessages,
+  type LiffMessagePayload,
 } from '@/lib/liff';
+import {
+  buildBookingFlexCard,
+  formatCompactPairingLineMessage,
+} from '@/lib/line-flex';
+import {
+  BRAND_FONTS,
+  DEFAULT_BRAND_FONT_ID,
+  ensureAllBrandFontsLoaded,
+  ensureBrandFontLoaded,
+  isValidBrandFontId,
+  resolveBrandFont,
+  type BrandFontId,
+} from '@/lib/brand-fonts';
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
@@ -262,9 +276,10 @@ type ThemeColors = {
   primary: string;
   accent: string;
   bg: string;
+  font: BrandFontId;
 };
 
-type ThemeSlotKey = keyof ThemeColors;
+type ThemeSlotKey = 'primary' | 'accent' | 'bg';
 type TabKey = 'calendar' | 'requests' | 'poster' | 'settings';
 type ApiPayload = Record<string, unknown>;
 type ApiResponse = {
@@ -273,15 +288,23 @@ type ApiResponse = {
   slots?: Slot[];
   bookingId?: string;
   theme?: string;
+  lineLinked?: boolean;
+  linePushSent?: boolean;
+  linePushReason?: string;
 };
 
 const DEFAULT_THEME: ThemeColors = {
   primary: '#1f4d3a',
   accent: '#f2bac9',
   bg: '#faf6ee',
+  font: DEFAULT_BRAND_FONT_ID,
 };
 
-const THEME_PRESETS: { name: string; subtitle: string; colors: ThemeColors }[] = [
+const THEME_PRESETS: {
+  name: string;
+  subtitle: string;
+  colors: Pick<ThemeColors, 'primary' | 'accent' | 'bg'>;
+}[] = [
   {
     name: '松綠霧粉（預設）',
     subtitle: '復古俱樂部松綠 × 嫩粉紅',
@@ -475,11 +498,14 @@ function derivePalette(theme: ThemeColors) {
     '--ink': ink,
     '--muted': muted,
     '--border': border,
+    '--font-sans': resolveBrandFont(theme.font).family,
   };
 }
 
 function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
   if (typeof document === 'undefined') return;
+  const brandFont = resolveBrandFont(theme.font);
+  ensureBrandFontLoaded(brandFont.id);
   const vars = derivePalette(theme);
   const root = document.documentElement;
   Object.entries(vars).forEach(([k, v]) => {
@@ -491,6 +517,14 @@ function applyThemeToDocument(theme: ThemeColors, cacheScope?: string) {
         `goodtime_theme_vars_${cacheScope}`,
         JSON.stringify(vars),
       );
+      if (brandFont.googleHref) {
+        localStorage.setItem(
+          `goodtime_theme_font_href_${cacheScope}`,
+          brandFont.googleHref,
+        );
+      } else {
+        localStorage.removeItem(`goodtime_theme_font_href_${cacheScope}`);
+      }
     } catch {}
   }
 }
@@ -512,6 +546,9 @@ function parseShopTheme(raw?: string | null): ThemeColors {
         primary: parsed.primary.toLowerCase(),
         accent: parsed.accent.toLowerCase(),
         bg: parsed.bg.toLowerCase(),
+        font: isValidBrandFontId(parsed.font)
+          ? parsed.font
+          : DEFAULT_BRAND_FONT_ID,
       };
     }
   } catch {}
@@ -1701,7 +1738,7 @@ function DayScheduleContent({
   };
 
   const syncKey = `${selected}__${selectedSlots.map((s) => `${s.time}:${s.status}`).join('|')}__${openTime}:${closeTime}:${safeInterval}`;
-  const [panelTab, setPanelTab] = useState<'schedule' | 'bookings'>('schedule');
+  const [panelTab, setPanelTab] = useState<'bookings' | 'schedule'>('bookings');
   const [bookingMode, setBookingMode] = useState(false);
   const [bookSelection, setBookSelection] = useState<Record<string, number>>(
     {},
@@ -1725,9 +1762,7 @@ function DayScheduleContent({
     setBookingMode(false);
     setBookTime('');
     setBookError('');
-    if (rebookDraft) {
-      setPanelTab('bookings');
-    }
+    setPanelTab('bookings');
   }
 
   if (syncKey !== lastSyncKey) {
@@ -1977,7 +2012,6 @@ function DayScheduleContent({
         value={panelTab}
         onChange={setPanelTab}
         items={[
-          { key: 'schedule', content: '調整時段' },
           {
             key: 'bookings',
             content:
@@ -1985,6 +2019,7 @@ function DayScheduleContent({
                 ? `當日預約 (${bookedSlots.length})`
                 : '當日預約',
           },
+          { key: 'schedule', content: '調整時段' },
         ]}
       />
 
@@ -3310,6 +3345,14 @@ export default function Studio({
     });
   }
 
+  function handleBookingConfirmed(slot: Slot, res?: ApiResponse) {
+    if (res?.linePushSent) {
+      setToast('已接受預約，並已自動發送 LINE 確認卡片');
+      return;
+    }
+    openConfirmMessageModal(slot);
+  }
+
   function editMonth(m: string) {
     monthRef.current = m;
     setMonth(m);
@@ -3755,6 +3798,29 @@ export default function Studio({
                               phone: normalized,
                               serviceName: serviceSummaryForLine,
                             });
+                            const flexCard = buildBookingFlexCard({
+                              mode: 'pending',
+                              shopName: shop.name,
+                              theme: shop.theme,
+                              date: pick.date,
+                              time: pick.time,
+                              customerName,
+                              serviceSummary: serviceSummaryForLine,
+                            });
+                            const liffMessages: LiffMessagePayload[] = j.lineLinked
+                              ? [flexCard]
+                              : [
+                                  flexCard,
+                                  {
+                                    type: 'text',
+                                    text: formatCompactPairingLineMessage({
+                                      shopName: shop.name,
+                                      date: pick.date,
+                                      time: pick.time,
+                                      customerName,
+                                    }),
+                                  },
+                                ];
                             const fallbackUrl = lineOaId
                               ? buildLineOaMessageUrl(lineOaId, lineMessage)
                               : undefined;
@@ -3763,9 +3829,9 @@ export default function Studio({
                             let inLiffClient = false;
                             let lineError: string | undefined;
                             if (liffId) {
-                              const res = await sendLiffBookingMessage(
+                              const res = await sendLiffMessages(
                                 liffId,
-                                lineMessage,
+                                liffMessages,
                               );
                               lineSent = res.ok;
                               inLiffClient = res.inClient;
@@ -4471,7 +4537,7 @@ export default function Studio({
                                     services={services}
                                     busy={busy}
                                     act={act}
-                                    onConfirmed={openConfirmMessageModal}
+                                    onConfirmed={handleBookingConfirmed}
                                     onRequestCancel={(slotId) =>
                                       setPendingCancelSlotId(slotId)
                                     }
@@ -4529,7 +4595,7 @@ export default function Studio({
                   try {
                     await act(
                       { action: 'theme', theme: nextTheme },
-                      '主題配色已儲存',
+                      '品牌風格已儲存',
                     );
                     try {
                       localStorage.setItem(
@@ -4926,7 +4992,8 @@ function ThemeStudioCard({
     isDirty: () =>
       theme.primary.toLowerCase() !== savedTheme.primary.toLowerCase() ||
       theme.accent.toLowerCase() !== savedTheme.accent.toLowerCase() ||
-      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase(),
+      theme.bg.toLowerCase() !== savedTheme.bg.toLowerCase() ||
+      theme.font !== savedTheme.font,
     save: async () => {
       const res = await onSave(theme);
       return res !== false;
@@ -4938,6 +5005,10 @@ function ThemeStudioCard({
       setHexDraft(savedTheme[activeSlot]);
     },
   };
+
+  useEffect(() => {
+    ensureAllBrandFontsLoaded();
+  }, []);
 
   useEffect(() => {
     if (!onRegisterGuard) return;
@@ -4986,6 +5057,12 @@ function ThemeStudioCard({
     setHexDraft(next[activeSlot]);
   }
 
+  function updateBrandFont(font: BrandFontId) {
+    onEditingChange(true);
+    ensureBrandFontLoaded(font);
+    setTheme({ ...theme, font });
+  }
+
   const slotLabels: { key: ThemeSlotKey; label: string; desc: string }[] = [
     { key: 'primary', label: '① 主色調', desc: '主按鈕・選單・表頭' },
     { key: 'accent', label: '② 點綴色', desc: '標籤・徽章・條紋' },
@@ -4998,9 +5075,9 @@ function ThemeStudioCard({
     <section className="card settings-card theme-studio-card">
       <div className="theme-studio-header">
         <div>
-          <h2>自訂工作室專屬配色</h2>
+          <h2>品牌風格設定</h2>
           <p className="muted">
-            點選下方 3 個核心色槽並拖曳調色盤，系統會自動推算深淺延伸色，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
+            自訂工作室的專屬配色與品牌字體，儲存後將同步套用至管理後台、客人專屬預約頁與 IG 空檔時刻表。
           </p>
         </div>
         <button
@@ -5114,7 +5191,9 @@ function ThemeStudioCard({
                 type="button"
                 key={p.name}
                 className="preset-pill"
-                onClick={() => applyWholeTheme(p.colors)}
+                onClick={() =>
+                  applyWholeTheme({ ...p.colors, font: theme.font })
+                }
               >
                 <span className="preset-dots">
                   <i style={{ background: p.colors.primary }} />
@@ -5162,37 +5241,75 @@ function ThemeStudioCard({
               >
                 待確認申請
               </span>
-              <span
-                style={{
-                  background: derived['--green-darkest'],
-                  color: '#ffffff',
-                }}
-              >
-                列表深色表頭
-              </span>
+                <span
+                  style={{
+                    background: derived['--green-darkest'],
+                    color: '#ffffff',
+                  }}
+                >
+                  列表深色表頭
+                </span>
+              </div>
             </div>
-          </div>
-
-          <div className="theme-actions settings-actions settings-actions-pair">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy}
-              onClick={() => void onSave(theme)}
-            >
-              儲存品牌配色 <Check size={16} />
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => applyWholeTheme(DEFAULT_THEME)}
-            >
-              <RotateCcw size={15} />
-              重置為預設
-            </button>
-          </div>
         </div>
+      </div>
+
+      <div className="brand-font-section">
+        <div className="brand-font-head">
+          <h4>品牌字體</h4>
+          <span className="muted">
+            套用於管理後台、客人預約頁與 IG 空檔時刻表
+          </span>
+        </div>
+        <div className="brand-font-grid" role="radiogroup" aria-label="品牌字體">
+          {BRAND_FONTS.map((f) => {
+            const active = theme.font === f.id;
+            return (
+              <button
+                type="button"
+                key={f.id}
+                role="radio"
+                aria-checked={active}
+                className={`brand-font-option ${active ? 'active' : ''}`}
+                onClick={() => updateBrandFont(f.id)}
+              >
+                <span
+                  className="brand-font-sample"
+                  style={{ fontFamily: f.family }}
+                >
+                  {shopName || 'Goodtime'}
+                </span>
+                <span
+                  className="brand-font-name"
+                  style={{ fontFamily: f.family }}
+                >
+                  {f.name}
+                </span>
+                <small className="brand-font-tagline">{f.tagline}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="theme-actions settings-actions settings-actions-pair">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy}
+          onClick={() => void onSave(theme)}
+        >
+          儲存品牌風格 <Check size={16} />
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => applyWholeTheme(DEFAULT_THEME)}
+        >
+          <RotateCcw size={15} />
+          重置為預設
+        </button>
       </div>
 
       {previewOpen && (
@@ -5202,12 +5319,13 @@ function ThemeStudioCard({
           onClose={() => setPreviewOpen(false)}
         >
           <div className="booking-live-preview-wrap">
-            <small>以下為客人打開專屬預約連結時看到的實際配色效果，記得儲存配色才會正式生效。</small>
+            <small>以下為客人打開專屬預約連結時看到的實際配色與字體效果，記得儲存風格設定才會正式生效。</small>
             <div
               className="booking-live-preview"
               style={{
                 background: derived['--cream'],
                 borderColor: derived['--green'],
+                fontFamily: derived['--font-sans'],
               }}
             >
               <div
@@ -5441,7 +5559,7 @@ function SlotRow({
   services?: ServiceItem[];
   busy: boolean;
   act: (b: ApiPayload, m: string) => Promise<ApiResponse>;
-  onConfirmed?: (slot: Slot) => void;
+  onConfirmed?: (slot: Slot, res?: ApiResponse) => void;
   onRequestCancel?: (slotId: string) => void;
 }) {
   const bookedSummary = formatBookedSlotSummary(s, services);
@@ -5452,9 +5570,12 @@ function SlotRow({
       return;
     }
     try {
-      await act({ action, slotId: s.id }, actionMessages[action] || '已更新');
+      const res = await act(
+        { action, slotId: s.id },
+        actionMessages[action] || '已更新',
+      );
       if (action === 'confirm') {
-        onConfirmed?.(s);
+        onConfirmed?.(s, res);
       }
     } catch {}
   }
@@ -5665,8 +5786,15 @@ function Poster({
   const [format, setFormat] = useState<PosterFormatKey>('portrait');
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [opacity, setOpacity] = useState(84);
+  const [zoom, setZoom] = useState(100);
   const [posX, setPosX] = useState(50);
   const [posY, setPosY] = useState(50);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
+    new Map(),
+  );
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(
+    null,
+  );
   const [tone, setTone] = useState('cream');
   const [topEyebrow, setTopEyebrow] = useState(
     'M A K E   R O O M   F O R   B E A U T I F U L   T H I N G S',
@@ -5682,6 +5810,20 @@ function Poster({
     '最新空檔請至工作室專屬連結查看・預約需經店家確認',
   );
   const [showFooterSubtext, setShowFooterSubtext] = useState(true);
+  const [fontReadyTick, setFontReadyTick] = useState(0);
+
+  const brandFont = resolveBrandFont(theme.font);
+  useEffect(() => {
+    ensureBrandFontLoaded(brandFont.id);
+    if (typeof document === 'undefined' || !('fonts' in document)) return;
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) setFontReadyTick((t) => t + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [brandFont.id]);
 
   const now = twNow();
   const minAdvanceDays =
@@ -5731,13 +5873,16 @@ function Poster({
     ctx.fillRect(0, 0, W, H);
 
     if (photo) {
-      const scale = Math.max(W / photo.width, H / photo.height);
+      const baseScale = Math.max(W / photo.width, H / photo.height);
+      const scale = baseScale * (zoom / 100);
+      const drawW = photo.width * scale;
+      const drawH = photo.height * scale;
       ctx.drawImage(
         photo,
-        ((W - photo.width * scale) * posX) / 100,
-        ((H - photo.height * scale) * posY) / 100,
-        photo.width * scale,
-        photo.height * scale,
+        ((W - drawW) * posX) / 100,
+        ((H - drawH) * posY) / 100,
+        drawW,
+        drawH,
       );
     } else {
       ctx.fillStyle = dark ? derived['--green-mid'] : theme.accent;
@@ -5823,16 +5968,17 @@ function Poster({
               watermarkY: 1272,
             };
 
+    const canvasFont = brandFont.canvasFamily;
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     const hasTopEyebrow = showTopEyebrow && topEyebrow.trim().length > 0;
     if (hasTopEyebrow) {
-      ctx.font = `600 ${layout.eyebrowFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.eyebrowFont}px ${canvasFont}`;
       ctx.fillText(topEyebrow.trim(), 540, layout.eyebrowY);
     }
 
     if (showStudioTitle && studioTitle.trim().length > 0) {
-      ctx.font = `600 ${layout.titleFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.titleFont}px ${canvasFont}`;
       let title = studioTitle.trim();
       while (ctx.measureText(title).width > 860 && title.length > 1) {
         title = title.slice(0, -2) + '…';
@@ -5844,12 +5990,12 @@ function Poster({
       );
     }
 
-    ctx.font = `italic ${layout.monthFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `italic ${layout.monthFont}px ${canvasFont}`;
     ctx.fillStyle = accent;
     ctx.fillText(month.slice(5), 540, layout.monthY);
 
     ctx.fillStyle = ink;
-    ctx.font = `500 ${layout.dateFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `500 ${layout.dateFont}px ${canvasFont}`;
     ctx.fillText(
       `${month.slice(0, 4)} · ${Number(month.slice(5))} 月可預約時段｜更新於 ${dateNow()}`,
       540,
@@ -5863,7 +6009,7 @@ function Poster({
     const w = 912 / 7;
     const h = layout.gridH / rows;
 
-    ctx.font = `600 ${layout.weekdayFont}px "Inter", "Noto Sans TC", sans-serif`;
+    ctx.font = `600 ${layout.weekdayFont}px ${canvasFont}`;
     weekdays.forEach((v, i) =>
       ctx.fillText(v, x + w * (i + 0.5), layout.weekdayY),
     );
@@ -5882,7 +6028,7 @@ function Poster({
       if (!date) return;
       ctx.fillStyle = ink;
       ctx.textAlign = 'left';
-      ctx.font = `600 ${h < 115 ? 19 : 22}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${h < 115 ? 19 : 22}px ${canvasFont}`;
       ctx.fillText(
         String(Number(date.slice(8))),
         cx + 12,
@@ -5910,7 +6056,7 @@ function Poster({
           h > 155 ? 26 : 22,
           (h - slotStartOffset + 6) / Math.max(ranges.length, 1),
         );
-        ctx.font = `600 ${font}px "Inter", "Noto Sans TC", sans-serif`;
+        ctx.font = `600 ${font}px ${canvasFont}`;
         ctx.textAlign = 'center';
         ranges.forEach((rangeStr, j) =>
           ctx.fillText(
@@ -5921,7 +6067,7 @@ function Poster({
         );
       } else {
         ctx.globalAlpha = 0.45;
-        ctx.font = `${h < 115 ? 15 : 17}px "Inter", "Noto Sans TC", sans-serif`;
+        ctx.font = `${h < 115 ? 15 : 17}px ${canvasFont}`;
         ctx.textAlign = 'center';
         ctx.fillText('—', cx + w / 2, cy + h / 2 + 10);
         ctx.globalAlpha = 1;
@@ -5933,11 +6079,11 @@ function Poster({
     const hasFooterHeadline =
       showFooterHeadline && footerHeadline.trim().length > 0;
     if (hasFooterHeadline) {
-      ctx.font = `600 ${layout.footerHeadlineFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `600 ${layout.footerHeadlineFont}px ${canvasFont}`;
       ctx.fillText(footerHeadline.trim(), 540, layout.footerHeadlineY);
     }
     if (showFooterSubtext && footerSubtext.trim().length > 0) {
-      ctx.font = `${layout.footerSubtextFont}px "Inter", "Noto Sans TC", sans-serif`;
+      ctx.font = `${layout.footerSubtextFont}px ${canvasFont}`;
       ctx.fillText(
         footerSubtext.trim(),
         540,
@@ -5951,7 +6097,7 @@ function Poster({
     ctx.textAlign = 'right';
     ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;
-    ctx.font = '500 14px "Inter", "Noto Sans TC", sans-serif';
+    ctx.font = `500 14px ${canvasFont}`;
     ctx.fillText('使用 Good Time 製圖', 1002, layout.watermarkY);
     ctx.restore();
   }, [
@@ -5959,6 +6105,7 @@ function Poster({
     activeFormat,
     photo,
     opacity,
+    zoom,
     posX,
     posY,
     tone,
@@ -5968,6 +6115,8 @@ function Poster({
     shop.slot_interval,
     minAdvanceDays,
     theme,
+    brandFont.canvasFamily,
+    fontReadyTick,
     topEyebrow,
     showTopEyebrow,
     studioTitle,
@@ -5986,6 +6135,9 @@ function Poster({
     const img = new window.Image();
     img.onload = () => {
       setPhoto(img);
+      setZoom(100);
+      setPosX(50);
+      setPosY(50);
       URL.revokeObjectURL(url);
     };
     img.onerror = () => {
@@ -5998,6 +6150,17 @@ function Poster({
   function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     if (!photo) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchRef.current = { startDist: dist, startZoom: zoom };
+      dragRef.current = null;
+      setDragging(true);
+      return;
+    }
+
     setDragging(true);
     dragRef.current = {
       pointerId: e.pointerId,
@@ -6009,15 +6172,41 @@ function Poster({
   }
 
   function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!photo) return;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+      });
+    }
+
+    if (activePointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (pinchRef.current.startDist > 4) {
+        const nextZoom = Math.round(
+          clamp(
+            pinchRef.current.startZoom * (dist / pinchRef.current.startDist),
+            100,
+            250,
+          ),
+        );
+        setZoom(nextZoom);
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     const c = canvas.current;
-    if (!drag || !photo || !c || drag.pointerId !== e.pointerId) return;
+    if (!drag || !c || drag.pointerId !== e.pointerId) return;
     const rect = c.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const scale = Math.max(
-      activeFormat.width / photo.width,
-      activeFormat.height / photo.height,
-    );
+    const scale =
+      Math.max(
+        activeFormat.width / photo.width,
+        activeFormat.height / photo.height,
+      ) *
+      (zoom / 100);
     const overflowX = activeFormat.width - photo.width * scale;
     const overflowY = activeFormat.height - photo.height * scale;
     const canvasDx =
@@ -6038,7 +6227,22 @@ function Poster({
   }
 
   function endCanvasDrag(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (dragRef.current?.pointerId === e.pointerId) {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (activePointersRef.current.size === 1) {
+      const [remId, remPt] = Array.from(activePointersRef.current.entries())[0];
+      dragRef.current = {
+        pointerId: remId,
+        startX: remPt.x,
+        startY: remPt.y,
+        startPosX: posX,
+        startPosY: posY,
+      };
+      return;
+    }
+    if (activePointersRef.current.size === 0) {
       dragRef.current = null;
       setDragging(false);
     }
@@ -6078,25 +6282,24 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'size'}>
           <label>選擇圖片尺寸</label>
-          <SlidingPillGroup
-            className="poster-format-options"
-            value={format}
-            onChange={setFormat}
-            items={(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map(
-              (key) => {
-                const item = POSTER_FORMATS[key];
-                return {
-                  key,
-                  content: (
-                    <>
-                      <b>{item.ratio}</b>
-                      <span>{item.label}</span>
-                    </>
-                  ),
-                };
-              },
-            )}
-          />
+          <div className="poster-format-options">
+            {(Object.keys(POSTER_FORMATS) as PosterFormatKey[]).map((key) => {
+              const item = POSTER_FORMATS[key];
+              const active = format === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={active ? 'active' : ''}
+                  aria-pressed={active}
+                  onClick={() => setFormat(key)}
+                >
+                  <b>{item.ratio}</b>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="poster-step" data-active={mobileStep === 'month'}>
@@ -6123,23 +6326,42 @@ function Poster({
                   type="button"
                   className="text-btn"
                   onClick={() => {
+                    setZoom(100);
                     setPosX(50);
                     setPosY(50);
                   }}
                 >
-                  重設置中
+                  重設大小與位置
                 </button>
                 <button
                   type="button"
                   className="text-btn"
-                  onClick={() => setPhoto(null)}
+                  onClick={() => {
+                    setPhoto(null);
+                    setZoom(100);
+                    setPosX(50);
+                    setPosY(50);
+                  }}
                 >
                   移除照片
                 </button>
               </div>
               <p className="poster-drag-tip">
-                可直接用手指或滑鼠在預覽圖上拖曳照片位置
+                可直接用手指或滑鼠在預覽圖上拖曳位置（手機支援雙指縮放）
               </p>
+              <label>
+                <span className="poster-range-label">
+                  縮放比例 <b>{zoom}%</b>
+                </span>
+                <input
+                  type="range"
+                  min="100"
+                  max="250"
+                  step="1"
+                  value={zoom}
+                  onChange={(e) => setZoom(+e.target.value)}
+                />
+              </label>
               <label>
                 左右位置{' '}
                 <input
@@ -6166,31 +6388,26 @@ function Poster({
 
         <div className="poster-step" data-active={mobileStep === 'tone'}>
           <label>配色與背景明暗</label>
-          <SlidingPillGroup
-            className="tone-options"
-            value={tone}
-            onChange={setTone}
-            items={[
-              {
-                key: 'cream',
-                content: (
-                  <>
-                    <i />
-                    淺底奶油
-                  </>
-                ),
-              },
-              {
-                key: 'cocoa',
-                content: (
-                  <>
-                    <i />
-                    深底主題
-                  </>
-                ),
-              },
-            ]}
-          />
+          <div className="tone-options">
+            <button
+              type="button"
+              className={tone === 'cream' ? 'active' : ''}
+              aria-pressed={tone === 'cream'}
+              onClick={() => setTone('cream')}
+            >
+              <i />
+              淺底奶油
+            </button>
+            <button
+              type="button"
+              className={tone === 'cocoa' ? 'active' : ''}
+              aria-pressed={tone === 'cocoa'}
+              onClick={() => setTone('cocoa')}
+            >
+              <i />
+              深底主題
+            </button>
+          </div>
           <label className="range-label">
             文字底色遮罩 <span>{opacity}%</span>
             <input
@@ -6308,7 +6525,9 @@ function Poster({
             即時預覽
           </span>
           <div className="preview-heading-right">
-            {photo && <span className="poster-drag-badge">可拖曳照片</span>}
+            {photo && (
+              <span className="poster-drag-badge">可拖曳・縮放</span>
+            )}
             <small>{activeFormat.badge}</small>
           </div>
         </div>

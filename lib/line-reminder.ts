@@ -1,3 +1,5 @@
+import { buildBookingFlexCard } from './line-flex';
+
 const WEEKDAY_ZH = ['日', '一', '二', '三', '四', '五', '六'];
 
 let schemaReadyPromise: Promise<void> | null = null;
@@ -111,6 +113,43 @@ export function parseBookingLineMessage(
   text: string,
 ): ParsedBookingLineMessage | null {
   const normalized = text.replace(/\r\n/g, '\n').trim();
+
+  // New compact 1-line pairing message sent below Card 1 for first-time customers:
+  // "已送出 and.nail 預約申請（01/09 14:00 林小姐）"
+  const compactMatch = normalized.match(
+    /^已送出\s+(.+?)\s+預約申請[（(]\s*(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})\s+(.+?)\s*[）)]$/,
+  );
+  if (compactMatch) {
+    const shopName = compactMatch[1].trim();
+    const month = Number(compactMatch[2]);
+    const day = Number(compactMatch[3]);
+    const hour = Number(compactMatch[4]);
+    const minute = Number(compactMatch[5]);
+    const customerName = compactMatch[6].trim();
+    if (
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      hour >= 0 &&
+      hour <= 23 &&
+      minute >= 0 &&
+      minute <= 59 &&
+      customerName
+    ) {
+      return {
+        shopName,
+        month,
+        day,
+        time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+        customerName,
+        phone: '',
+      };
+    }
+    return null;
+  }
+
+  // Legacy multi-line booking message (still used by external browser oaMessage fallback)
   const headerMatch = normalized.match(/^【(.+?)[｜|]預約申請】/m);
   if (!headerMatch) return null;
 
@@ -245,6 +284,15 @@ export async function linkCustomerLineFromMessage(
     }>();
 
   let candidates = rowsRes.results;
+  if (parsed.shopName) {
+    const byShop = candidates.filter(
+      (r) => r.shop_name.trim() === parsed.shopName,
+    );
+    if (byShop.length > 0) {
+      candidates = byShop;
+    }
+  }
+
   if (parsed.phone) {
     const byPhone = candidates.filter(
       (r) => normalizePhoneKey(r.phone) === parsed.phone,
@@ -265,15 +313,6 @@ export async function linkCustomerLineFromMessage(
     }
   } else {
     return { matched: false };
-  }
-
-  if (candidates.length > 1 && parsed.shopName) {
-    const byShop = candidates.filter(
-      (r) => r.shop_name.trim() === parsed.shopName,
-    );
-    if (byShop.length > 0) {
-      candidates = byShop;
-    }
   }
 
   const matched = candidates[0];
@@ -391,7 +430,7 @@ export async function getStatelessChannelAccessToken(
   return data.access_token;
 }
 
-function summarizeBookedServices(
+export function summarizeBookedServices(
   serviceIdsJson: string | null,
   fallbackName: string | null,
 ): string {
@@ -423,6 +462,119 @@ function summarizeBookedServices(
   return fallbackName?.trim() || '一般預約';
 }
 
+export async function sendBookingConfirmedCard(
+  env: Cloudflare.Env,
+  params: {
+    slotId: string;
+    shopId: string;
+    shopName: string;
+    shopTheme?: string | null;
+  },
+): Promise<{
+  sent: boolean;
+  reason?: 'not_configured' | 'slot_not_found' | 'not_linked' | 'push_failed';
+}> {
+  const database = env.DB;
+  const channelId = env.LINE_CHANNEL_ID?.trim();
+  const channelSecret = env.LINE_CHANNEL_SECRET?.trim();
+  if (!database || !channelId || !channelSecret) {
+    return { sent: false, reason: 'not_configured' };
+  }
+
+  await ensureLineReminderSchema(database);
+
+  const row = await database
+    .prepare(
+      `SELECT s.id, s.date, s.time, s.customer, s.phone, s.service_ids, s.line_user_id,
+              sv.name AS fallback_service_name
+       FROM slots s
+       LEFT JOIN services sv ON sv.id = s.service_id
+       WHERE s.id = ? AND s.shop_id = ? AND s.status = 'booked'
+       LIMIT 1`,
+    )
+    .bind(params.slotId, params.shopId)
+    .first<{
+      id: string;
+      date: string;
+      time: string;
+      customer: string | null;
+      phone: string | null;
+      service_ids: string | null;
+      line_user_id: string | null;
+      fallback_service_name: string | null;
+    }>();
+
+  if (!row) {
+    return { sent: false, reason: 'slot_not_found' };
+  }
+
+  const targetUserId =
+    row.line_user_id ||
+    (await lookupCustomerLineUserId(
+      database,
+      params.shopId,
+      row.phone,
+      row.customer,
+    ));
+
+  if (!targetUserId) {
+    return { sent: false, reason: 'not_linked' };
+  }
+
+  if (!row.line_user_id) {
+    await database
+      .prepare('UPDATE slots SET line_user_id = ? WHERE id = ? AND line_user_id IS NULL')
+      .bind(targetUserId, row.id)
+      .run()
+      .catch(() => {});
+  }
+
+  try {
+    const accessToken = await getStatelessChannelAccessToken(
+      channelId,
+      channelSecret,
+    );
+    const flexCard = buildBookingFlexCard({
+      mode: 'confirmed',
+      shopName: params.shopName,
+      theme: params.shopTheme,
+      date: row.date,
+      time: row.time,
+      customerName: row.customer || '貴賓',
+      serviceSummary: summarizeBookedServices(
+        row.service_ids,
+        row.fallback_service_name,
+      ),
+    });
+
+    const pushRes = await fetch('https://api.line.me/v2/bot/message/push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        to: targetUserId,
+        messages: [flexCard],
+      }),
+    });
+
+    if (!pushRes.ok) {
+      const errText = await pushRes.text().catch(() => '');
+      console.error(
+        'LINE confirmed card push failed:',
+        pushRes.status,
+        errText.slice(0, 200),
+      );
+      return { sent: false, reason: 'push_failed' };
+    }
+    return { sent: true };
+  } catch (err) {
+    console.error('LINE confirmed card push error:', err);
+    return { sent: false, reason: 'push_failed' };
+  }
+}
+
 export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
   date: string;
   sent: number;
@@ -443,9 +595,11 @@ export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
   const rowsRes = await database
     .prepare(
       `SELECT s.id, s.shop_id, s.date, s.time, s.customer, s.phone, s.service_ids, s.line_user_id,
-              sv.name AS fallback_service_name
+              sv.name AS fallback_service_name,
+              sh.name AS shop_name, sh.theme AS shop_theme
        FROM slots s
        LEFT JOIN services sv ON sv.id = s.service_id
+       JOIN shops sh ON sh.id = s.shop_id
        WHERE s.date = ?
          AND s.status = 'booked'
          AND s.reminded_at IS NULL
@@ -462,6 +616,8 @@ export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
       service_ids: string | null;
       line_user_id: string | null;
       fallback_service_name: string | null;
+      shop_name: string;
+      shop_theme: string | null;
     }>();
 
   let accessToken: string | null = null;
@@ -506,10 +662,13 @@ export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
         );
       }
 
-      const text = formatReminderMessage({
-        customerName: row.customer || '貴賓',
+      const flexCard = buildBookingFlexCard({
+        mode: 'reminder',
+        shopName: row.shop_name,
+        theme: row.shop_theme,
         date: row.date,
         time: row.time,
+        customerName: row.customer || '貴賓',
         serviceSummary: summarizeBookedServices(
           row.service_ids,
           row.fallback_service_name,
@@ -524,7 +683,7 @@ export async function sendTomorrowReminders(env: Cloudflare.Env): Promise<{
         },
         body: JSON.stringify({
           to: targetUserId,
-          messages: [{ type: 'text', text }],
+          messages: [flexCard],
         }),
       });
 

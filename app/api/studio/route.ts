@@ -1,8 +1,13 @@
 import { env } from "cloudflare:workers";
 import { getSessionUser } from "@/lib/auth";
 import {
+  DEFAULT_BRAND_FONT_ID,
+  isValidBrandFontId,
+} from "@/lib/brand-fonts";
+import {
   ensureLineReminderSchema,
   lookupCustomerLineUserId,
+  sendBookingConfirmedCard,
 } from "@/lib/line-reminder";
 
 type ShopRow = {
@@ -909,7 +914,11 @@ export async function POST(req: Request) {
           .run();
       }
 
-      return Response.json({ ok: true, bookingId: booking });
+      return Response.json({
+        ok: true,
+        bookingId: booking,
+        lineLinked: Boolean(matchedLineUserId),
+      });
     }
 
     // Studio owner actions (requires admin login)
@@ -941,10 +950,10 @@ export async function POST(req: Request) {
 
     const shop = await db()
       .prepare(
-        "SELECT id, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days FROM shops WHERE owner = ?",
+        "SELECT id, name, theme, open_days, open_time, close_time, slot_interval, auto_open_enabled, auto_open_day, auto_open_last_month, min_advance_days FROM shops WHERE owner = ?",
       )
       .bind(user.userId)
-      .first<ShopHoursConfig>();
+      .first<ShopHoursConfig & { name?: string | null; theme?: string | null }>();
 
     if (!shop) return fail("請先建立工作室", 404);
 
@@ -1439,10 +1448,14 @@ export async function POST(req: Request) {
       ) {
         return fail("請提供有效的 HEX 顏色格式（#RRGGBB）");
       }
+      if (t.font !== undefined && !isValidBrandFontId(t.font)) {
+        return fail("不支援的字體選項");
+      }
       const themeJson = JSON.stringify({
         primary: t.primary.toLowerCase(),
         accent: t.accent.toLowerCase(),
         bg: t.bg.toLowerCase(),
+        font: isValidBrandFontId(t.font) ? t.font : DEFAULT_BRAND_FONT_ID,
       });
       await db()
         .prepare("UPDATE shops SET theme = ? WHERE id = ?")
@@ -2402,6 +2415,20 @@ export async function POST(req: Request) {
         )
         .bind(nowTs, shop.id, slotId)
         .run();
+    }
+
+    if (b.action === "confirm") {
+      const pushResult = await sendBookingConfirmedCard(env, {
+        slotId,
+        shopId: shop.id,
+        shopName: shop.name || "Goodtime Studio",
+        shopTheme: shop.theme ?? null,
+      });
+      return Response.json({
+        ok: true,
+        linePushSent: pushResult.sent,
+        linePushReason: pushResult.reason,
+      });
     }
 
     return Response.json({ ok: true });
