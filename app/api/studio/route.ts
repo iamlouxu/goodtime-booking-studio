@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/auth";
 import {
   ensureLineReminderSchema,
   lookupCustomerLineUserId,
+  sendTomorrowReminders,
 } from "@/lib/line-reminder";
 
 type ShopRow = {
@@ -1086,6 +1087,18 @@ export async function POST(req: Request) {
       }
 
       return Response.json({ ok: true });
+    }
+
+    if (b.action === "send_tomorrow_reminders") {
+      const targetPhone = normalizeTaiwanMobile(String(b.phone || "").trim());
+      if (!targetPhone) {
+        return fail("請輸入正確的測試手機號碼（僅發送給該號碼，不影響其他客人）");
+      }
+      const result = await sendTomorrowReminders(env, {
+        shopId: shop.id,
+        phone: targetPhone,
+      });
+      return Response.json({ ok: true, ...result });
     }
 
     if (b.action === "apply_month_hours") {

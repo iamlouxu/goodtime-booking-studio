@@ -6,10 +6,15 @@ const worker = {
     return handler.fetch(request, env, ctx);
   },
   scheduled(
-    _controller: ScheduledController,
+    controller: ScheduledController,
     env: Cloudflare.Env,
     ctx: ExecutionContext,
   ) {
+    console.log(
+      "LINE reminder cron triggered:",
+      controller.cron,
+      new Date().toISOString(),
+    );
     ctx.waitUntil(
       sendTomorrowReminders(env).then(
         (result) => {
