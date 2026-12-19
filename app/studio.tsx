@@ -1204,7 +1204,6 @@ function AutoOpenCard({
   shop,
   busy,
   onSave,
-  onSendRemindersNow,
   onRegisterGuard,
 }: {
   shop: Shop;
@@ -1214,15 +1213,6 @@ function AutoOpenCard({
     auto_open_day: number;
     min_advance_days: number;
   }) => Promise<boolean | void>;
-  onSendRemindersNow?: (phone: string) => Promise<{
-    date: string;
-    totalFound: number;
-    sent: number;
-    failed: number;
-    skipped: number;
-    missingEnv?: string[];
-    errors?: string[];
-  } | null>;
   onRegisterGuard?: (entry: UnsavedGuardEntry | null) => void;
 }) {
   const savedEnabled = !!shop.auto_open_enabled;
@@ -1250,9 +1240,6 @@ function AutoOpenCard({
   const [useCustomAdvance, setUseCustomAdvance] = useState(
     !advancePresets.some((p) => p.days === initialAdvanceDays),
   );
-  const [sendingReminders, setSendingReminders] = useState(false);
-  const [testReminderPhone, setTestReminderPhone] = useState('');
-  const [reminderStatus, setReminderStatus] = useState<string>('');
 
   const guardRef = useRef<UnsavedGuardEntry>({
     isDirty: () => false,
@@ -1480,88 +1467,6 @@ function AutoOpenCard({
           </button>
         </div>
       </form>
-
-      {onSendRemindersNow && (
-        <>
-          <hr className="schedule-rule-divider" />
-          <div className="schedule-rule-block">
-            <span className="hours-label">明日預約 LINE 提醒測試（指定手機）</span>
-            <p className="advance-days-preview">
-              輸入要測試的手機號碼，只會針對該號碼明天的已確認預約發送提醒，不會影響其他客人。
-            </p>
-            <input
-              type="tel"
-              inputMode="tel"
-              maxLength={20}
-              value={testReminderPhone}
-              onChange={(e) => {
-                setTestReminderPhone(e.target.value);
-                setReminderStatus('');
-              }}
-              placeholder="輸入測試手機號碼（如 0900107539）"
-              aria-label="測試提醒手機號碼"
-            />
-            <div className="settings-actions">
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || sendingReminders || !testReminderPhone.trim()}
-                onClick={async () => {
-                  const normalized = normalizeTaiwanMobile(
-                    testReminderPhone.trim(),
-                  );
-                  if (!normalized) {
-                    setReminderStatus('請輸入正確的手機號碼（例如 0900107539）');
-                    return;
-                  }
-                  setSendingReminders(true);
-                  setReminderStatus('');
-                  try {
-                    const res = await onSendRemindersNow(normalized);
-                    if (!res) {
-                      setReminderStatus('發送失敗，請稍後再試');
-                      return;
-                    }
-                    if (res.missingEnv && res.missingEnv.length > 0) {
-                      setReminderStatus(
-                        `缺少環境變數：${res.missingEnv.join('、')}`,
-                      );
-                    } else if (res.totalFound === 0) {
-                      setReminderStatus(
-                        `明天（${formatShortMonthDay(res.date)}）找不到此手機號碼尚未提醒的已確認預約。`,
-                      );
-                    } else {
-                      const parts = [
-                        `明天（${formatShortMonthDay(res.date)}）找到 ${res.totalFound} 筆`,
-                        `成功發送 ${res.sent} 筆`,
-                      ];
-                      if (res.skipped > 0) {
-                        parts.push(`跳過 ${res.skipped} 筆（尚未綁定官方 LINE）`);
-                      }
-                      if (res.failed > 0) {
-                        parts.push(
-                          `失敗 ${res.failed} 筆${res.errors?.[0] ? `：${res.errors[0]}` : ''}`,
-                        );
-                      }
-                      setReminderStatus(parts.join('・'));
-                    }
-                  } finally {
-                    setSendingReminders(false);
-                  }
-                }}
-              >
-                <Bell size={15} />
-                {sendingReminders ? '發送中…' : '僅發送給此手機測試'}
-              </button>
-            </div>
-            {reminderStatus && (
-              <p className="advance-days-preview" role="status">
-                {reminderStatus}
-              </p>
-            )}
-          </div>
-        </>
-      )}
     </section>
   );
 }
@@ -4731,48 +4636,6 @@ export default function Studio({
                 shop={shop}
                 busy={busy}
                 onRegisterGuard={guardRegistrars.autoOpen}
-                onSendRemindersNow={async (phone) => {
-                  try {
-                    const r = await fetch('/api/studio', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        action: 'send_tomorrow_reminders',
-                        phone,
-                      }),
-                    });
-                    const j = (await r.json()) as {
-                      ok?: boolean;
-                      error?: string;
-                      date?: string;
-                      totalFound?: number;
-                      sent?: number;
-                      failed?: number;
-                      skipped?: number;
-                      missingEnv?: string[];
-                      errors?: string[];
-                    };
-                    if (!r.ok || !j.date) {
-                      setToast(j.error || '發送失敗');
-                      return null;
-                    }
-                    if ((j.sent || 0) > 0) {
-                      setToast(`已發送 ${j.sent} 筆明日預約提醒`);
-                    }
-                    return {
-                      date: j.date,
-                      totalFound: j.totalFound ?? 0,
-                      sent: j.sent ?? 0,
-                      failed: j.failed ?? 0,
-                      skipped: j.skipped ?? 0,
-                      missingEnv: j.missingEnv,
-                      errors: j.errors,
-                    };
-                  } catch {
-                    setToast('發送失敗，請檢查網路連線');
-                    return null;
-                  }
-                }}
                 onSave={async (payload) => {
                   try {
                     await act(
