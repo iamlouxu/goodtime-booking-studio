@@ -665,6 +665,7 @@ label > span {
   border: 2px solid var(--green);
   border-radius: 999px;
   background: #ffffff;
+  overflow: hidden;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -4907,6 +4908,10 @@ button.stat-card-featured:hover {
   .page-heading-copy {
     order: 3;
     flex: 0 0 100%;
+    text-align: center;
+  }
+  .page-heading-copy:empty {
+    display: none;
   }
   .page-heading h1 {
     font-size: 14px;
