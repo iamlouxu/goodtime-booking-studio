@@ -38,7 +38,12 @@ export function StudioNav<T extends string>({
 
   const measure = useCallback(() => {
     const btn = btnRefs.current.get(activeId);
-    if (!btn) return;
+    if (!btn) {
+      setIndicator((prev) =>
+        prev.visible ? { ...prev, visible: false } : prev,
+      );
+      return;
+    }
     setIndicator({
       left: btn.offsetLeft,
       top: btn.offsetTop,

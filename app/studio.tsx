@@ -33,6 +33,7 @@ import {
   RotateCcw,
   Eye,
   Trash2,
+  User,
 } from 'lucide-react';
 import {
   buildLineOaMessageUrl,
@@ -58,6 +59,10 @@ import {
 import { LiquidClockLoader } from '@/components/liquid-clock-loader';
 import { SlidingPillGroup } from '@/components/sliding-pill-group';
 import { RevealSelect } from '@/components/reveal-select';
+import {
+  AvatarGooeyMenu,
+  type AvatarGooeyMenuItem,
+} from '@/components/avatar-gooey-menu';
 import { StudioNav } from '@/components/studio-nav';
 import { ConfirmModal } from '@/components/confirm-modal';
 import {
@@ -280,7 +285,14 @@ type ThemeColors = {
 };
 
 type ThemeSlotKey = 'primary' | 'accent' | 'bg';
-type TabKey = 'calendar' | 'requests' | 'poster' | 'settings';
+type TabKey =
+  | 'calendar'
+  | 'requests'
+  | 'poster'
+  | 'settings'
+  | 'brand'
+  | 'profile'
+  | 'booking-link';
 type ApiPayload = Record<string, unknown>;
 type ApiResponse = {
   error?: string;
@@ -567,6 +579,9 @@ const tabBreadcrumbLabels: Record<TabKey, string> = {
   requests: '預約申請與紀錄',
   poster: 'IG 空檔時刻表',
   settings: '工作室品牌設定',
+  brand: '品牌風格設定',
+  profile: '工作室資訊',
+  'booking-link': '專屬預約連結',
 };
 
 const tabDescriptions: Record<TabKey, string> = {
@@ -574,6 +589,9 @@ const tabDescriptions: Record<TabKey, string> = {
   requests: '集中查看申請，快速確認預約',
   poster: '自動帶入空檔，一鍵生成預約時刻表',
   settings: '設定品牌資訊、專屬預約連結與配色',
+  brand: '品牌風格設定',
+  profile: '工作室資訊',
+  'booking-link': '專屬預約連結',
 };
 
 const actionMessages: Record<string, string> = {
@@ -3961,6 +3979,47 @@ export default function Studio({
     location.href = '/';
   };
 
+  const avatarMenuItems: AvatarGooeyMenuItem[] = [
+    {
+      id: 'brand',
+      label: '品牌風格設定',
+      icon: Palette,
+      active: tab === 'brand',
+      onClick: () => {
+        if (tab === 'brand') return;
+        guardLeave(() => setTab('brand'));
+      },
+    },
+    {
+      id: 'profile',
+      label: '工作室資訊',
+      icon: User,
+      active: tab === 'profile',
+      onClick: () => {
+        if (tab === 'profile') return;
+        guardLeave(() => setTab('profile'));
+      },
+    },
+    {
+      id: 'booking-link',
+      label: '專屬預約連結',
+      icon: Link2,
+      active: tab === 'booking-link',
+      onClick: () => {
+        if (tab === 'booking-link') return;
+        guardLeave(() => setTab('booking-link'));
+      },
+    },
+    {
+      id: 'logout',
+      label: '登出帳號',
+      icon: LogOut,
+      dividerBefore: true,
+      danger: true,
+      onClick: () => guardLeave(performLogout),
+    },
+  ];
+
   return (
     <div className="app-shell">
       {notice}
@@ -4004,15 +4063,12 @@ export default function Studio({
             <div className="page-heading-copy">
               <h1>{tabDescriptions[tab]}</h1>
             </div>
-            <div className="studio-badge">
-              {shop.avatar ? (
-                <img src={shop.avatar} alt={shop.name} className="avatar-img" />
-              ) : (
-                <span className="avatar">{shop.name.slice(0, 1)}</span>
-              )}
-              <div>
-                <b>{shop.name}</b>
-              </div>
+            <div className="page-heading-avatar">
+              <AvatarGooeyMenu
+                name={shop.name}
+                avatar={shop.avatar}
+                items={avatarMenuItems}
+              />
             </div>
           </div>
 
@@ -4577,8 +4633,8 @@ export default function Studio({
             />
           )}
 
-          {tab === 'settings' && (
-            <div className="settings-grid">
+          {tab === 'brand' && (
+            <div className="settings-single settings-single-wide">
               <ThemeStudioCard
                 theme={theme}
                 savedTheme={parseShopTheme(shop.theme)}
@@ -4610,7 +4666,11 @@ export default function Studio({
                   }
                 }}
               />
+            </div>
+          )}
 
+          {tab === 'profile' && (
+            <div className="settings-single">
               <StudioProfileCard
                 key={`${shop.name}|${shop.avatar || ''}`}
                 shop={shop}
@@ -4633,7 +4693,11 @@ export default function Studio({
                   }
                 }}
               />
+            </div>
+          )}
 
+          {tab === 'booking-link' && (
+            <div className="settings-single">
               <section className="card settings-card">
                 <h2>你的專屬預約連結</h2>
                 <p className="muted">
@@ -4663,17 +4727,12 @@ export default function Studio({
                     只有目前登入的老闆帳號可管理此工作室。客人只能看到時段狀態。
                   </p>
                 </div>
-                <div className="settings-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => guardLeave(performLogout)}
-                  >
-                    <LogOut size={16} />
-                    登出帳號
-                  </button>
-                </div>
               </section>
+            </div>
+          )}
+
+          {tab === 'settings' && (
+            <div className="settings-grid">
 
               <BusinessHoursCard
                 key={`${shop.open_days || ''}|${shop.open_time || ''}|${shop.close_time || ''}|${shop.slot_interval || 15}`}
