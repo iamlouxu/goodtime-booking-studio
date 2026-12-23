@@ -588,10 +588,10 @@ const tabDescriptions: Record<TabKey, string> = {
   calendar: '整合預約與空檔，清楚掌握行程',
   requests: '集中查看申請，快速確認預約',
   poster: '自動帶入空檔，一鍵生成預約時刻表',
-  settings: '設定品牌資訊、專屬預約連結與配色',
-  brand: '品牌風格設定',
-  profile: '工作室資訊',
-  'booking-link': '專屬預約連結',
+  settings: '設定營業時間、排程開放與服務項目',
+  brand: '',
+  profile: '',
+  'booking-link': '',
 };
 
 const actionMessages: Record<string, string> = {
@@ -4061,7 +4061,7 @@ export default function Studio({
               <Brand />
             </div>
             <div className="page-heading-copy">
-              <h1>{tabDescriptions[tab]}</h1>
+              {tabDescriptions[tab] ? <h1>{tabDescriptions[tab]}</h1> : null}
             </div>
             <div className="page-heading-avatar">
               <AvatarGooeyMenu
